@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -257,4 +258,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if sys.platform == 'win32' and not os.environ.get('PYTHONIOENCODING'):
+        for stream in (sys.stdout, sys.stderr):
+            if stream and not stream.isatty():
+                stream.reconfigure(encoding='utf-8')
     sys.exit(main())

@@ -76,7 +76,7 @@ specg lint
 specg render
 ```
 
-Open the printed `file:///` URL in your browser. Look for **Pending → Cancelled**, then select the transition to inspect the rule and scenario. `tests: []` means there's no test evidence yet. A successful lint checks the spec, not the implementation.
+Open the printed `file:///` URL in your browser. Look for **Pending → Cancelled**, then select the transition to inspect the rule and scenario. `tests: []` means there's no test evidence yet. `specg lint --json` lists uncovered behaviours, transitions and flow steps in `stats.coverage`. These counts describe links, not passing tests. Lint warnings flag possible contradictions for review without changing the YAML.
 
 The CLI finds a single spec automatically. If your project has several, pass the path after the command:
 
@@ -101,6 +101,8 @@ repo:
 ```
 
 Use `specg review --base previous.yaml` to see which behaviours, dependent steps, tests and references an amendment affects. By default it compares against the last snapshot. `specg review .specs/order-lifecycle/delta-cancel.yaml --json` previews a delta fold without writing it. See [the format guide](references/format.md) for base fingerprints and conflicts.
+
+`specg link` groups unlinked tests by module and explains each suggestion. Preview changes with `specg link --apply` before adding `--yes`. Resolve tied candidates and stale links manually. `specg link --check` fails on moved paths even when a likely replacement exists.
 
 Use `specg status` to check for stale plans or evidence. Rebuild a stale plan with `specg plan`; rerun `specg verify` when test links change. A regression reopens the affected step and prevents its dependents from closing.
 

@@ -146,7 +146,7 @@ the normal case; anything after the command is forwarded to the underlying scrip
 |---|---|
 | `specg new <capability> [--tier …]` | scaffold from `templates/spec.spec.yaml`; `micro`/`standard` drop the lifecycle block |
 | `specg status [spec]` | one screen: lint, behaviours by status, plan progress, last evidence, last snapshot |
-| `specg lint [spec]` | schema, ids, machine wiring, `after` wiring, file/symbol refs, git state |
+| `specg lint [spec] [--json]` | schema, wiring, refs, git state, declared coverage gaps and advisory consistency checks |
 | `specg review [spec] [--base file] [--json]` | read-only approval fingerprint and impact since the last snapshot or chosen base; deltas preview the fold into sibling `spec.yaml` |
 | `specg render [spec]` | writes `graph.html` and prints its `file:///` URI; a red lint still renders, with the banner |
 | `specg view [spec] [--tab graph\|behaviours\|scenarios\|trace\|plan\|checks]` | the same payload as a terminal listing — a convenience, never the review gate |
@@ -170,7 +170,7 @@ Exit codes, because "it printed something" is not a result:
 | `spec_text.py` | printed, lint clean | printed **with a red banner** — lint failed, not evidence | the spec does not load |
 | `spec_verify.py` | suite and all behaviours passed | suite failure or any `fail`, `missing` or `untested` behaviour | invalid spec, runner setup error or missing/unreadable JUnit |
 | `spec_checks.py` | every step's check satisfied | at least one check failed | — |
-| `spec_link.py --check` | every declared test id resolves | a declared id is stale | collection failed |
+| `spec_link.py --check` | every declared test id resolves | stale, moved or ambiguous id | collection failed |
 | `spec_plan.py next` | a step is runnable | nothing runnable, or the plan is stale | usage, unknown step |
 | `spec_plan.py done` | active step closed with current evidence or a recorded exception | refused — the step is not done, whatever a child reported | usage, unknown step |
 | `spec_archive.py archive` | snapshot written | lint refused it (use `--force` to keep it anyway) | usage, missing spec |
@@ -266,7 +266,7 @@ For terminal review, use `specg view` (`--tab trace`, `--width`, `NO_COLOR`). It
 
 ### Verification
 
-- **Unlinked test:** inspect `specg link` suggestions and confirm the test actually proves the behaviour before linking.
+- **Unlinked test:** inspect `specg link` scores and matching reasons. Resolve ties and moved links manually. A link counts towards declared coverage, not passing evidence.
 - **A fallback test mocks the value producer:** trace the real call path. If the producer returns `None` upstream, the tested branch may be unreachable. Exercise the real producer before accepting the result.
 
 ## Verification checklist

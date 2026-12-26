@@ -55,6 +55,7 @@ def main() -> int:
                 + " — only spec.yaml belongs in the repository",
                 "git",
             )
+    report.stats['warnings'] = len(report.warnings)
     payload = report.as_dict()
     payload["git"] = git
 
@@ -79,6 +80,19 @@ def main() -> int:
             f"{stats.get('behaviours', 0)} behaviours · {stats.get('scenarios', 0)} scenarios · "
             f"{stats.get('states', 0)} states · {stats.get('transitions', 0)} transitions"
         )
+        coverage = stats['coverage']
+        for key, label in [('behaviours', 'behaviours linked to tests'), ('transitions', 'transitions with behaviours'),
+                           ('steps', 'flow steps with behaviours')]:
+            row = coverage[key]
+            if row['total']:
+                missing = ', '.join(row['uncovered'])
+                print(f"  coverage {row['covered']}/{row['total']} {label}" + (f' · gaps: {missing}' if missing else ''))
+        for key in ('terminal_states', 'flow_exits'):
+            if coverage.get(key):
+                print(f"  {key.replace('_', ' ')}: {', '.join(coverage[key])}")
+        for key in ('machine_components', 'flow_components', 'split_candidates'):
+            if len(coverage.get(key, [])) > 1:
+                print(f"  {key.replace('_', ' ')}: " + ' | '.join(', '.join(group) for group in coverage[key]))
     if git["repo"]:
         if git["tracked"]:
             print("  git      spec.yaml is tracked")

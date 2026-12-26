@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from spec_lifecycle import artifact, current_results, reconcile, stale_plan
+from spec_quality import review_quality
 
 # --------------------------------------------------------------------------- #
 # Errors
@@ -661,9 +662,13 @@ def validate(spec: dict, root: Path | None = None, check_refs: bool = True) -> R
                 if not isinstance(step, dict) or not step.get("id"):
                     report.add_error("every flow step needs an id", "flow.steps")
                     continue
+                if str(step['id']) in step_ids:
+                    report.add_error(f"duplicate flow step id: {step['id']}", 'flow.steps')
                 step_ids.append(str(step["id"]))
             for step in steps:
-                for nxt in _as_list((step or {}).get("next")):
+                if not isinstance(step, dict):
+                    continue
+                for nxt in _as_list(step.get("next")):
                     if str(nxt) not in step_ids:
                         report.add_error(f"flow step {step.get('id')} points at unknown next {nxt!r}", "flow.steps")
             flow_attached = {sid: [] for sid in step_ids}
@@ -811,7 +816,9 @@ def validate(spec: dict, root: Path | None = None, check_refs: bool = True) -> R
 
     # -- stats --------------------------------------------------------------
     impl = sum(1 for b in behaviours if isinstance(b, dict) and b.get("status") == "implemented")
+    coverage = review_quality(data, report, state_ids, transitions, attached, flow, flow_attached)
     report.stats = {
+        "coverage": coverage,
         "behaviours": len(behaviours),
         "scenarios": sum(len(_as_list((b or {}).get("scenarios"))) for b in behaviours if isinstance(b, dict)),
         "implemented": impl,

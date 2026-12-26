@@ -14,9 +14,8 @@ command's own executable — `pytest --collect-only -q` when that is already the
 pytest binary, `python -m pytest --collect-only -q` when it is an interpreter.
 Override with `--collect "<command>"`.
 
-Suggestions are weighted token overlap between the behaviour's title/rule and
-the test's function name. They are suggestions: `--apply` merges them with the
-links that still resolve, never silently replaces a working mapping.
+Rank by weighted name overlap, then reference and linked-module context.
+Ambiguous cutoffs and unresolved links require manual review.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from spec_model import SpecError, _as_list, load_spec, run_command  # noqa: E402
+from spec_model import SpecError, _as_list, load_spec, parse_yaml, run_command  # noqa: E402
 
 BEH_ID = re.compile(r"^  - id: (BEH-\d{3})\s*$")
 STOP = {
@@ -74,8 +73,8 @@ def tokens(text: str) -> set[str]:
 
 
 def test_tokens(node_id: str) -> set[str]:
-    tail = re.sub(r"\[.*?\]$", "", node_id.split("::")[-1])
-    return tokens(tail.replace("_", " "))
+    tail = node_id.partition('[')[0].split('::')[-1]
+    return tokens(tail.removeprefix('test_'))
 
 
 def build_idf(tokens_by_test: dict[str, set[str]]) -> tuple[dict[str, float], float]:
@@ -89,7 +88,7 @@ def build_idf(tokens_by_test: dict[str, set[str]]) -> tuple[dict[str, float], fl
 
 
 def _weight(toks: set[str], idf: dict[str, float], unseen: float) -> float:
-    return sum(idf.get(token, unseen) for token in toks)
+    return math.fsum(idf.get(token, unseen) for token in toks)
 
 
 def overlap(a: set[str], b: set[str], idf: dict[str, float], unseen: float) -> float:
@@ -119,12 +118,14 @@ def collect(args, spec) -> tuple[str, list[str]]:
                 path=str(spec.path),
             )
     code, out = run_command(cmd, spec.root, timeout=600)
+    if code:
+        raise SpecError(f'collection failed (exit {code}): {cmd}\n{out[-1000:]}')
     ids = [
         line.strip()
         for line in out.splitlines()
         if "::" in line and not line.strip().startswith(("=", "E ", "ERROR", "warning"))
     ]
-    return cmd, ids
+    return cmd, list(dict.fromkeys(ids))
 
 
 def declared_links(spec) -> dict[str, list[str]]:
@@ -135,49 +136,103 @@ def declared_links(spec) -> dict[str, list[str]]:
     return out
 
 
+def identity(node: str) -> str:
+    base, bracket, params = node.partition('[')
+    return base.split('::')[-1] + bracket + params
+
+
+def collection_index(ids):
+    by_name = {}
+    for node in sorted(set(ids)):
+        by_name.setdefault(identity(node), []).append(node)
+    return by_name
+
+
+def resolve(link, known, by_name):
+    if link in known:
+        return link
+    candidates = by_name.get(link, [])
+    if '::' not in link.partition('[')[0] and len(candidates) == 1:
+        return candidates[0]
+    return None
+
+
 def suggestions_for(spec, ids: list[str], threshold: float, include_linked: bool, top: int):
     tokens_by_test = {tid: test_tokens(tid) for tid in ids}
     idf, unseen = build_idf(tokens_by_test)
+    by_name = collection_index(ids)
     rows = {}
     for beh in spec.data.get("behaviours") or []:
         if not isinstance(beh, dict) or not beh.get("id"):
             continue
         bid = str(beh["id"])
         declared = [str(t) for t in _as_list(beh.get("tests"))]
-        valid = [t for t in declared if t in tokens_by_test]
-        if valid and not include_linked:
+        resolved = {t: resolve(t, tokens_by_test, by_name) for t in declared}
+        valid = [t for t in declared if resolved[t]]
+        stale = [t for t in declared if not resolved[t]]
+        if valid and not include_linked and not stale:
             continue
+        linked = {resolved[t] for t in valid}
+        modules = {node.partition('::')[0] for node in linked}
+        refs = [r for r in _as_list(beh.get('refs')) if isinstance(r, dict)]
+        ref_paths = {str(r['path']) for r in refs if r.get('path')}
+        ref_modules = {Path(path).stem.removeprefix('test_') for path in ref_paths}
+        ref_symbols = {str(r['symbol']).split('.')[-1] for r in refs if r.get('symbol')}
         beh_tokens = tokens(str(beh.get("title") or "")) | tokens(str(beh.get("rule") or ""))
-        scored = sorted(
-            ((overlap(beh_tokens, tokens_by_test[tid], idf, unseen), tid) for tid in ids),
-            reverse=True,
-        )
-        picks = [(round(s, 2), t) for s, t in scored if s >= threshold][:top]
-        if picks or valid:
+        scored, reasons = [], {}
+        for tid, words in tokens_by_test.items():
+            if tid in linked or not words.intersection(beh_tokens):
+                continue
+            score = overlap(beh_tokens, words, idf, unseen)
+            if score < threshold:
+                continue
+            path = tid.partition('::')[0]
+            hints = []
+            if path in ref_paths:
+                hints.append('ref path')
+            if Path(path).stem.removeprefix('test_') in ref_modules:
+                hints.append('ref module')
+            if identity(tid).partition('[')[0] in ref_symbols:
+                hints.append('ref symbol')
+            if path in modules:
+                hints.append('linked module')
+            reasons[tid] = ['tokens: ' + ', '.join(sorted(words & beh_tokens)), *hints]
+            scored.append((round(score, 4), len(hints), tid))
+        scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
+        tied = len(scored) > top and scored[top - 1][:2] == scored[top][:2]
+        limit = top
+        while tied and limit < len(scored) and scored[limit][:2] == scored[top - 1][:2]:
+            limit += 1
+        picks = [(round(score, 2), tid) for score, _, tid in scored[:limit]]
+        if picks or valid or stale:
             rows[bid] = {
                 "title": beh.get("title") or "",
                 "valid": valid,
-                "stale": [t for t in declared if t not in tokens_by_test],
-                "suggestions": picks,
+                'stale': stale,
+                'ambiguous': tied,
+                'reasons': {tid: reasons[tid] for _, tid in picks},
+                'suggestions': picks,
             }
     return rows
 
 
 def check(spec, ids: list[str]) -> tuple[list[dict], list[dict]]:
     known = set(ids)
+    by_name = collection_index(ids)
     stale, moved = [], []
     for bid, links in declared_links(spec).items():
         for link in links:
-            if link in known:
+            if resolve(link, known, by_name):
                 continue
-            func = link.split("::")[-1]
-            other = next((tid for tid in ids if tid.split("::")[-1] == func), None)
-            (moved if other else stale).append({"behaviour": bid, "declared": link, "found": other})
+            candidates = by_name.get(identity(link), [])
+            other = candidates[0] if len(candidates) == 1 else None
+            (moved if other else stale).append({'behaviour': bid, 'declared': link, 'found': other,
+                                               'candidates': candidates})
     return stale, moved
 
 
 def render_block(links: list[str]) -> list[str]:
-    return ["    tests:"] + [f"      - {t}" for t in links]
+    return ["    tests:"] + [f"      - {json.dumps(t, ensure_ascii=False)}" for t in links]
 
 
 def apply_links(text: str, links: dict[str, list[str]]) -> str:
@@ -220,6 +275,8 @@ def main() -> int:
     parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.top < 1 or not 0 <= args.threshold <= 1:
+        parser.error('--top must be positive and --threshold must be between 0 and 1')
 
     try:
         spec = load_spec(args.spec, args.repo)
@@ -242,8 +299,12 @@ def main() -> int:
         return 2
 
     stale, moved = check(spec, ids)
-    linked_all = {link for links in declared_links(spec).values() for link in links}
+    known, by_name = set(ids), collection_index(ids)
+    linked_all = {resolve(link, known, by_name) for links in declared_links(spec).values() for link in links}
     unlinked = [tid for tid in ids if tid not in linked_all]
+    groups = {}
+    for tid in unlinked:
+        groups.setdefault(tid.partition('::')[0], []).append(tid)
     rows = suggestions_for(spec, ids, args.threshold, args.all, args.top)
     link_style = str(spec.data.get("link_style") or "explicit")
 
@@ -255,6 +316,7 @@ def main() -> int:
             "stale": stale,
             "moved": moved,
             "unlinked": unlinked,
+            "unlinked_by_module": groups,
         }, indent=2))
     else:
         print(f"{spec.data.get('spec', '?')} · link_style: {link_style} · {len(ids)} tests collected")
@@ -263,7 +325,9 @@ def main() -> int:
             for link in row["valid"]:
                 print(f"  keep  {link}")
             for s, tid in row["suggestions"]:
-                print(f"  {s:.2f}  {tid}")
+                print(f"  {s:.2f}  {tid}  ({'; '.join(row['reasons'][tid])})")
+            if row['ambiguous'] or row['stale']:
+                print('  manual review required — tied suggestions or unresolved links; --apply skips this behaviour')
         if moved:
             print("\nmoved (same test name, new path):")
             for item in moved:
@@ -272,19 +336,29 @@ def main() -> int:
             print("\ndeclared but not collected:")
             for item in stale:
                 print(f"  {item['behaviour']}  {item['declared']}")
+                if item['candidates']:
+                    print('    ambiguous: ' + ', '.join(item['candidates']))
         if unlinked:
             print(f"\nunlinked tests ({len(unlinked)}):")
-            for tid in unlinked[:12]:
-                print(f"  {tid}")
+            remaining = 12
+            for module, nodes in groups.items():
+                if not remaining:
+                    break
+                print(f'  {module} ({len(nodes)})')
+                for tid in nodes[:remaining]:
+                    print('    ' + tid.partition('::')[2])
+                remaining -= min(remaining, len(nodes))
             if len(unlinked) > 12:
                 print(f"  … {len(unlinked) - 12} more")
 
     if args.check:
-        return 1 if stale else 0
+        return 1 if stale or moved else 0
 
     if args.apply:
         links: dict[str, list[str]] = {}
         for bid, row in rows.items():
+            if row['ambiguous'] or row['stale'] or not row['suggestions']:
+                continue
             merged = list(row["valid"])
             for _score, tid in row["suggestions"]:
                 if tid not in merged:
@@ -296,6 +370,16 @@ def main() -> int:
             return 0
         text = spec.path.read_text(encoding="utf-8")
         updated = apply_links(text, links)
+        expected = {**spec.data, 'behaviours': [
+            {**row, 'tests': links[row['id']]} if isinstance(row, dict) and row.get('id') in links else row
+            for row in spec.data['behaviours']
+        ]}
+        try:
+            if parse_yaml(updated) != expected:
+                raise SpecError('cannot safely update only the requested test links; edit them manually')
+        except SpecError as exc:
+            print(f'✗ {exc}', file=sys.stderr)
+            return 2
         diff = list(
             difflib.unified_diff(
                 text.splitlines(), updated.splitlines(),

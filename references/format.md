@@ -60,6 +60,10 @@ A `given` names the arrangement the test will actually set up — the config key
 
 Enforced by `spec_lint.py`: id patterns `BEH-NNN` and `SC-NNN` with no duplicates; `rule` contains `SHALL`; `when` is a string (a list is rejected — one `When` per scenario); `then` is non-empty, and a `then` that says "calls X" gets a warning; `status: implemented` without `tests` gets a warning; `transition` must name a real `T-N` or `S-N`, and an uncovered transition or step gets a warning; `after` must name a behaviour in the same file and must not form a cycle.
 
+`specg lint` reports **declared coverage**, not verification: behaviours with test links, transitions with behaviours and flow steps with behaviours. `--json` exposes totals, covered counts and uncovered ids in `stats.coverage`. Terminal states, flow exits and disconnected groups are review cues, not errors: a valid lifecycle can end or loop. For more than 15 behaviours, independent groups based on `after` and shared transitions or steps are possible split boundaries, not automatic edits.
+
+Quality warnings are deliberately narrow: conflicting persistent and once-only language, an explicit accept/reject choice without a rejection outcome, conflicting assignments to the same named constant in the same unit (e.g. `MAX_UPLOAD = 20 MB`), line-only behaviour refs, or the same test linked to three or more behaviours. Review them in context. Silence does not prove semantic consistency, and lint never rewrites the spec.
+
 `after` is the only ordering information the spec carries: `specg plan` turns it into the step
 dependencies in `plan.json` and leaves the rest of the steps independent, so they can run in
 parallel. Write it only where the order is real — a behavior that needs another one to exist first,
@@ -102,7 +106,7 @@ flow:
       next: []
 ```
 
-`next` may be a list (branching). Steps are referenced from `behaviour.transition` the same way transitions are, and a step with no behaviour gets the same warning as an uncovered transition. A step that nothing points at only costs a column in the picture — it lands in the last layer and widens the drawing, which the user pans. That is a layout detail, not a spec defect: do not invent a `next:` link to tidy the graph.
+Step ids must be unique. `next` may be a list (branching). Steps are referenced from `behaviour.transition` the same way transitions are, and a step with no behaviour gets the same warning as an uncovered transition. A step that nothing points at only costs a column in the picture — it lands in the last layer and widens the drawing, which the user pans. That is a layout detail, not a spec defect: do not invent a `next:` link to tidy the graph.
 
 A `next:` list may point backwards: the layered layout is bounded, so a re-evaluation loop (an answers step and a re-evaluation step each listing the other) renders as a back edge. Model the loop as that step pair instead of flattening it into one step's prose — the cycle is the behaviour.
 
@@ -294,7 +298,9 @@ tests:
 
 `spec_link.py` maintains the mapping: no flag lists suggestions and unlinked tests, `--check` exits 1 when a declared id no longer exists (use it in pre-commit or CI), `--apply` prints the diff of links it would write, `--apply --yes` writes them (`.bak` kept, links that still resolve are merged).
 
-Collection uses `repo.commands.collect` when set, otherwise the test command's interpreter with `-m pytest --collect-only -q`. Suggestions are weighted token overlap between the behaviour's title/rule and the test's function name — a starting point, not an authority. A renamed test is reported as *stale*; the same function at a new path is reported as *moved* and still resolves.
+Collection uses `repo.commands.collect` when set, otherwise the test command's interpreter with `-m pytest --collect-only -q`. A failed collection exits 2 even if it printed some ids. A missing qualified link fails `--check` (exit 1): a unique same-name candidate is a possible move, not proof. Ambiguous candidates are listed for manual review. Bare names resolve only when unique; parameter variants remain distinct.
+
+Suggestions require name overlap with the title or rule. The score is weighted overlap, not a probability. Reference paths, modules, symbols and already linked modules break ties; each suggestion explains its matches. `--apply` skips behaviours with unresolved links or ties across the `--top` cutoff. Inspect the candidates and update ambiguous or moved links manually. `--json` retains the flat `unlinked` list and groups the same ids in `unlinked_by_module`.
 
 When a test is also cited in `refs` as evidence, a rename breaks two things: `spec_lint.py` fails on the `symbol` and `spec_link.py --check` fails on the node id. Fix both — the lint error is not noise, it is the citation rotting.
 

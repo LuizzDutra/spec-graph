@@ -60,7 +60,7 @@ If the source contradicts itself, do not pick a side: put both readings in the m
 Adopting the skill where the tests already exist.
 
 1. **Scope to one capability**, not the repo. Write `spec.yaml` for behaviour that already ships (ingest), and mark `implemented` only where a test exists.
-2. **Collect and link:** `spec_link.py spec.yaml` lists suggestions and unlinked tests. Suggestions are weighted token overlap, not authority — read each one, then `--apply --yes`. Use `--top 2` when a behaviour legitimately has two tests.
+2. **Collect and link:** `spec_link.py spec.yaml` lists suggestions and unlinked tests. Inspect the matching words and module hints, open each candidate, then preview `--apply` before confirming with `--yes`. Resolve stale links and tied choices manually. Use `--top 2` when a behaviour legitimately has two tests.
 3. **Expect gaps, and resolve them.** A test with no behaviour is either legacy or behaviour nobody wrote down; a behaviour with no test is a claim. Say which is which before calling the bootstrap done.
 4. **Add `spec_link.py --check` to pre-commit or CI.** A rename then fails loudly instead of silently dropping coverage.
 5. Commit `spec.yaml` with the code — only that file, and only if git is allowed to see it (`spec_lint.py` prints the state; an ignored path stays local). From here the mapping is maintained, not rediscovered.
@@ -140,7 +140,7 @@ Per behaviour:
 
 1. `spec_tests.py --only BEH-004` → skeleton.
 2. Turn the skeleton into a real test, named the way the repo names tests.
-3. Link it: `spec_link.py --apply` proposes candidates; confirm the diff, then write. When plain `pytest --collect-only -q` collects nothing, pass the repo's runner via `--collect`, substituting the repo's own invocation (workspace package manager, `cd <dir> &&`, container exec) for the bare `pytest`: `--collect "<runner> pytest <paths> --collect-only -q"`. Node ids come back relative to the **pytest rootdir**, not repo root: `tests:` links carry exactly the prefix pytest prints while `refs:` paths stay repo-root relative — a wrong prefix shows as `moved` in `--check`. Open each candidate before linking: name matching suggests lookalikes, and a candidate whose name names a different field asserts that field.
+3. Link it: `spec_link.py --apply` proposes candidates; confirm the diff, then write. When plain `pytest --collect-only -q` collects nothing, pass the repo's runner via `--collect`, substituting the repo's own invocation (workspace package manager, `cd <dir> &&`, container exec) for the bare `pytest`: `--collect "<runner> pytest <paths> --collect-only -q"`. Node ids come back relative to the **pytest rootdir**, not repo root: `tests:` links carry exactly the prefix pytest prints while `refs:` paths stay repo-root relative — a wrong prefix can show as `moved` and fails `--check` until corrected. Open each candidate before linking: name matching suggests lookalikes, and a candidate whose name names a different field asserts that field.
 4. Run it. Watch it fail for the intended reason.
 5. Make the minimal implementation and run the suite. Once green, mark only this behaviour `implemented`.
 6. Run `specg verify` (reuse the suite's JUnit report if available). Confirm the linked test passed, then `specg done <S-N>`. Repeat for the next ready behaviour.
