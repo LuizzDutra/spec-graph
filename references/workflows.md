@@ -16,7 +16,7 @@ ASSUMPTIONS
 → Correct these now, or I will proceed with them.
 ```
 
-Then write the spec with `status: proposed`, lint it, render it, share the printed `file:///` URI on its own line, and stop with a short block.
+Write `status: proposed` and `approval: pending`, lint, run `specg review`, render, share the printed `file:///` URI on its own line and stop with a short block. Keep the fingerprint with the review. Only after explicit approval of that contract, record the reviewed fingerprint and `status: approved` in the YAML. Re-run `review` to confirm `current`.
 
 ```
 order-lifecycle · machine tier · 9 behaviours · 14 scenarios
@@ -80,8 +80,8 @@ Use this for draft feedback or corrections to an approved spec. For a change to 
 | Scope | Status | Review handoff |
 |---|---|---|
 | Draft feedback | Keep `proposed` | Paste the diff below and stop before code. Answers are not approval. |
-| Approved clarification requiring no new implementation | Keep `approved` | Summarise changes field by field. |
-| New or rewritten behaviour requiring implementation | Set the spec and touched behaviours to `proposed`; leave untouched behaviours as they were | Stop for fresh approval before implementing or delegating. |
+| Approved clarification with unchanged review fingerprint | Keep `approved` | Summarise changes field by field. |
+| Changed review fingerprint, including new or rewritten behaviour | Set the spec and touched behaviours to `proposed`; leave untouched behaviours as they were | Stop for fresh approval before implementing or delegating. |
 
 For a draft, compare the saved copy with the edited file:
 
@@ -120,7 +120,7 @@ Write only the affected behaviours (new ids for new behaviour, same ids for chan
 Four rules keep a delta reviewable:
 
 - **Only the affected subgraph.** The delta's `machine` copies the states and edges the change touches, not the whole machine — a copy drifts the first time the main spec moves.
-- **Its own HTML.** `--out` must point at a delta html file in the same directory; the default output is `graph.html`, which would overwrite the main graph.
+- **Its own files.** Name it `delta-<change>.yaml` beside `spec.yaml`. Run `specg review <delta>` to obtain the base fingerprint, record it after checking the base, then review again. Use `--json` to inspect the proposed fold. Resolve conflicts before approval. If the base drifts, reconcile the changes before recording a new base fingerprint. Never overwrite the main graph via `--out`.
 - **Additive by construction.** A delta carries what changes, so `--diff` reports added and changed behaviours, never removals: the untouched ones still live in the main spec.
 - **A new operation is its own behaviour.** When a decided rule needs something the shipped spec lacks (removing a line, reassigning a coupon), add that operation as a behaviour in the delta — do not hide it inside a `when` clause. Count before folding: past 15 behaviours the change belongs in a new capability.
 
@@ -205,7 +205,7 @@ The hard-won lessons of running a plan — placeholder checks at completion, con
 
 An agent must not approve its own spec.
 
-- If the task arrives with acceptance criteria that are already testable, restate them as scenarios **without changing scope**, mark `status: approved`, and continue to implementation.
+- If the task arrives with testable acceptance criteria, restate them as scenarios **without changing scope**. Continue only with an explicitly approved, fingerprinted contract; otherwise render the proposal and stop for approval.
 - If the criteria are missing or untestable, write the spec as `proposed`, render it, and stop with the open questions as a blocker. Say plainly that the implementation is blocked on a decision, not on effort.
 
 ## Three ways this goes wrong

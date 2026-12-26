@@ -74,12 +74,13 @@ Set `SKILL` to the absolute directory containing this file. Run from the target 
 python "$SKILL/scripts/specg.py" new order-lifecycle
 # Fill in .specs/order-lifecycle/spec.yaml as proposed.
 python "$SKILL/scripts/specg.py" lint
+python "$SKILL/scripts/specg.py" review
 python "$SKILL/scripts/specg.py" render
 ```
 
 Share the exact `file:///` URI on its own line, preserving URL encoding. Ask open questions and **stop**. Answers clarify the draft; only explicit approval starts implementation.
 
-**After approval.** Create the plan once. Repeat from `next` for each ready step, using the returned step id:
+**After approval.** Record the fingerprint shown at review as top-level `approval: sha256-…` and set `status: approved`. Never copy a new fingerprint over a stale approval without fresh review. Create the plan once. Repeat from `next` for each ready step, using the returned step id:
 
 ```sh
 python "$SKILL/scripts/specg.py" plan
@@ -111,6 +112,9 @@ The ignore rules that follow from it:
 .specs/**/results.json
 .specs/**/plan.json
 .specs/**/checks.json
+.specs/**/delta-*.html
+.specs/**/delta-*.plan.json
+.specs/**/delta-*.results.json
 ```
 
 A plan document the user asked for (e.g. `plano.md`) lives next to the spec: ordered steps, each
@@ -143,6 +147,7 @@ the normal case; anything after the command is forwarded to the underlying scrip
 | `specg new <capability> [--tier …]` | scaffold from `templates/spec.spec.yaml`; `micro`/`standard` drop the lifecycle block |
 | `specg status [spec]` | one screen: lint, behaviours by status, plan progress, last evidence, last snapshot |
 | `specg lint [spec]` | schema, ids, machine wiring, `after` wiring, file/symbol refs, git state |
+| `specg review [spec] [--base file] [--json]` | read-only approval fingerprint and impact since the last snapshot or chosen base; deltas preview the fold into sibling `spec.yaml` |
 | `specg render [spec]` | writes `graph.html` and prints its `file:///` URI; a red lint still renders, with the banner |
 | `specg view [spec] [--tab graph\|behaviours\|scenarios\|trace\|plan\|checks]` | the same payload as a terminal listing — a convenience, never the review gate |
 | `specg verify [spec]` | runs `repo.commands.test`, parses JUnit, marks the graph |
@@ -189,8 +194,7 @@ inherits from a behaviour's `after:`. `specg next --brief` prints the steps whos
 a delegated child receives. Dispatch a whole wave at once when the steps are independent; serialise
 when they are not.
 
-1. `specg plan` — refuses a spec that is not `approved` unless `--force`: planning implementation
-   before approval is self-approval.
+1. `specg plan` requires an approved or implemented spec with a current review fingerprint. `--force` allows preview only; it cannot authorise execution.
 2. `specg next --brief` → hand each brief to a child (or do it yourself), one behaviour at a time.
 3. `specg start S-2` before work. Follow the red-green cycle in `references/workflows.md`, then run `specg verify` to refresh `results.json` and the graph.
 4. `specg done S-2` only when the behaviour is `implemented` and its linked test evidence says `pass`. Pending behaviours can keep `verify` at exit 1 during development; inspect the rows before closing the current step. Never close on a setup error. `--force --why "…"` records an exception, not evidence.
@@ -268,7 +272,7 @@ For terminal review, use `specg view` (`--tab trace`, `--width`, `NO_COLOR`). It
 ## Verification checklist
 
 - [ ] **Draft:** check the hard rules, pass `specg lint` and review warnings.
-- [ ] **Approval:** share the current render and obtain explicit user approval in a later turn before implementation.
+- [ ] **Approval:** share the current render, obtain explicit user approval in a later turn and record the reviewed fingerprint before implementation.
 - [ ] **Implementation:** after the final edit, refresh refs and measured counts, then re-lint.
 - [ ] **Behaviour evidence:** `specg link --check` passes; `specg verify` exits 0 for the completed spec. Close passing steps with `specg done`.
 - [ ] **Refactor evidence:** `specg checks` passes for every completed step. Triage unmapped tests.

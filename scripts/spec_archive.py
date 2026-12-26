@@ -33,13 +33,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from spec_review import impact  # noqa: E402
 from spec_model import SpecError, _as_list, load_spec, parse_yaml, validate  # noqa: E402
 
 HISTORY = "history"
 
 
 def history_dir(spec_path: Path) -> Path:
-    return spec_path.parent / HISTORY
+    root = spec_path.parent / HISTORY
+    return root / spec_path.stem if spec_path.stem.startswith('delta-') else root
 
 
 def snapshots(spec_path: Path) -> list[tuple[Path, dict]]:
@@ -116,6 +118,13 @@ def semantic_diff(old: dict, new: dict) -> tuple[list[str], int]:
     if old.get("status") != new.get("status"):
         lines.append(f"  status      {old.get('status')} → {new.get('status')}")
         changed += 1
+    details = impact(old, new)
+    for field in details['shared']:
+        lines.append(f'  ~ {field}')
+        changed += 1
+    if old.get('approval') != new.get('approval'):
+        lines.append('  ~ approval')
+        changed += 1
     for bid in sorted(set(a) | set(b)):
         if bid not in a:
             lines.append(f"  + {bid}  {b[bid].get('title') or ''}")
@@ -146,6 +155,10 @@ def semantic_diff(old: dict, new: dict) -> tuple[list[str], int]:
         tests_a, tests_b = _as_list(a[bid].get("tests")), _as_list(b[bid].get("tests"))
         if tests_a != tests_b:
             notes.append(f"tests {len(tests_a)} → {len(tests_b)}")
+        if sc_a == sc_b and a[bid].get('scenarios') != b[bid].get('scenarios'):
+            notes.append('scenario content')
+        notes.extend(sorted(k for k in a[bid].keys() | b[bid].keys()
+                            if k not in ('title', 'rule', 'tests', 'status', 'scenarios') and a[bid].get(k) != b[bid].get(k)))
         if notes:
             lines.append(f"  ~ {bid}  {b[bid].get('title') or ''}: {', '.join(notes)}")
             changed += 1
@@ -258,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0 if old_text == new_text else 1
             lines, changed = semantic_diff(old, new)
             if args.json:
-                print(json.dumps({"changed": changed, "from": from_entry.name,
+                print(json.dumps({"changed": changed, "impact": impact(old, new), "from": from_entry.name,
                                   "to": to_entry.name if to_entry else "current",
                                   "lines": [line.strip() for line in lines]}, indent=2, ensure_ascii=False))
                 return 0 if changed == 0 else 1

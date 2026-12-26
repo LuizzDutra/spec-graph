@@ -7,13 +7,19 @@ import json
 from pathlib import Path
 
 
+def artifact(path: Path, name: str) -> Path:
+    if path.stem.startswith('delta-'):
+        name = path.stem + ('.html' if name == 'graph.html' else '.' + name)
+    return path.with_name(name)
+
+
 def digest(value) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def behaviour_key(data: dict, behaviour: dict, *, planning=False) -> str:
     # A version bump alone does not change what an individual test proved.
-    shared = {k: v for k, v in data.items() if k not in ("behaviours", "version", "status", "title")}
+    shared = {k: v for k, v in data.items() if k not in ("behaviours", "version", "status", "title", "approval")}
     mutable = ("status", "tests") if planning else ()
     own = {k: v for k, v in behaviour.items() if k not in mutable}
     return digest([shared, own])

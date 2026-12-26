@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import specg
+from spec_model import parse_yaml
+from spec_review import approval_key
 
 
 class LifecycleTests(unittest.TestCase):
@@ -43,7 +45,7 @@ behaviours:
 '''
             if n == 2 and after:
                 text += '    after: [BEH-001]\n'
-        self.spec.write_text(text, encoding='utf-8')
+        self.spec.write_text(text + f'approval: {approval_key(parse_yaml(text))}\n', encoding='utf-8')
 
     def cli(self, command, *args, code=0):
         output = io.StringIO()

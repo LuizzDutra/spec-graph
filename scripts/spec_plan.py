@@ -31,7 +31,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from spec_lifecycle import behaviour_key, current_results, plan_key, read_results, reconcile, stale_plan  # noqa: E402
+from spec_review import approval_problem  # noqa: E402
+from spec_lifecycle import artifact, behaviour_key, current_results, plan_key, read_results, reconcile, stale_plan  # noqa: E402
 from spec_model import SpecError, _as_list, load_spec, validate  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -39,7 +40,7 @@ STEP_ORDER = ("todo", "doing", "done", "blocked")
 
 
 def plan_path(spec_path: Path) -> Path:
-    return spec_path.parent / "plan.json"
+    return artifact(spec_path, 'plan.json')
 
 
 def load_plan(spec_path: Path) -> dict:
@@ -111,7 +112,7 @@ def build_steps(spec, results=None) -> tuple[list[dict], list[str]]:
                 warnings.append(f"{step['behaviour']} waits on unknown behaviour {dep!r} (`after`)")
         step["depends_on"] = deps
     if results is None:
-        results = current_results(spec.data, read_results(spec.path.parent / 'results.json'))
+        results = current_results(spec.data, read_results(artifact(spec.path, 'results.json')))
     reconcile(spec.data, steps, results)
     return steps, warnings
 
@@ -258,16 +259,13 @@ def main(argv: list[str] | None = None) -> int:
         if (spec.data.get("kind") or "behaviour") == "refactor":
             return _fail("a refactor plan already carries steps and checks; use spec_checks.py")
 
-        results = current_results(spec.data, read_results(spec.path.parent / 'results.json'))
+        results = current_results(spec.data, read_results(artifact(spec.path, 'results.json')))
+        problem = approval_problem(spec)
+        if problem and not (args.command in ('brief', 'next') or (args.command == 'plan' and args.force)):
+            return _fail(problem)
         if args.command == "plan":
             if validate(spec.data, spec.root, check_refs=False).errors:
                 return _fail('invalid spec — run specg lint before planning')
-            status = spec.data.get("status")
-            if status not in ("approved", "implemented") and not args.force:
-                return _fail(
-                    f"spec is {status!r}: planning implementation before approval is self-approval. "
-                    "Get the spec approved, or pass --force to explore the order."
-                )
             steps, warnings = build_steps(spec, results)
             if not steps:
                 return _fail("the spec declares no behaviours to plan")
@@ -322,8 +320,6 @@ def main(argv: list[str] | None = None) -> int:
             print(brief(spec, step))
             return 0
 
-        if spec.data.get('status') not in ('approved', 'implemented'):
-            return _fail('a preview plan cannot be executed before approval')
         allowed = {'start': ('todo', 'blocked'), 'block': ('todo', 'doing'), 'done': ('doing',)}
         if step['status'] not in allowed[args.command]:
             return _fail(f"cannot {args.command} {step['id']} from {step['status']}")

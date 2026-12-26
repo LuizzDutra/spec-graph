@@ -44,7 +44,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from spec_lifecycle import current_results, reconcile, stale_plan
+from spec_lifecycle import artifact, current_results, reconcile, stale_plan
 
 # --------------------------------------------------------------------------- #
 # Errors
@@ -1045,7 +1045,7 @@ def _plan_payload(spec_path: Path, data: dict, behaviours: list[dict], results: 
     version — or for another capability — is reported as stale rather than drawn
     as if it still matched the behaviour list.
     """
-    path = spec_path.parent / "plan.json"
+    path = artifact(spec_path, 'plan.json')
     if not path.is_file():
         return None
     try:

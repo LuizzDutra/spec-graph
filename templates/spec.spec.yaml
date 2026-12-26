@@ -6,6 +6,7 @@ spec: capability-id
 title: Capability name
 version: 1
 status: draft
+approval: pending
 tier: machine
 
 objective: >

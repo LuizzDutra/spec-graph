@@ -27,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from spec_lifecycle import artifact  # noqa: E402
 from spec_model import SpecError, build_payload, load_spec, validate  # noqa: E402
 
 #: Worst first, matching the order the HTML groups the behaviour cards in.
@@ -427,7 +428,7 @@ def main() -> int:
         return 2
 
     results = None
-    results_path = Path(args.results) if args.results else spec.path.parent / "results.json"
+    results_path = Path(args.results) if args.results else artifact(spec.path, 'results.json')
     if results_path and results_path.is_file():
         try:
             results = json.loads(results_path.read_text(encoding="utf-8"))

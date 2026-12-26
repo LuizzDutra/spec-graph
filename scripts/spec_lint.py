@@ -15,7 +15,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from spec_lifecycle import artifact  # noqa: E402
 from spec_model import SpecError, git_state, load_spec, validate  # noqa: E402
+from spec_review import approval_state  # noqa: E402
 
 
 def main() -> int:
@@ -36,13 +38,17 @@ def main() -> int:
         return 2
 
     report = validate(spec.data, spec.root, check_refs=not args.no_refs)
+    if spec.data.get('kind', 'behaviour') == 'behaviour':
+        state = approval_state(spec.data)
+        if state in ('unrecorded', 'stale'):
+            report.add_warning(f'approval {state} — run specg review before planning', 'approval')
     git = git_state(spec.path, spec.root)
     if git["repo"]:
         generated = []
-        for name in ("graph.html", "results.json", "checks.json"):
-            candidate = spec.path.parent / name
+        for name in ("graph.html", "results.json", "checks.json", "plan.json"):
+            candidate = artifact(spec.path, name)
             if candidate.exists() and git_state(candidate, spec.root)["tracked"]:
-                generated.append(name)
+                generated.append(candidate.name)
         if generated:
             report.add_warning(
                 "generated file(s) tracked in git: " + ", ".join(generated)

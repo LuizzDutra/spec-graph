@@ -16,8 +16,7 @@
 #   must_not_change  BEH-NNN ids from the main spec this change must leave alone.
 #                    They are deliberately absent from this file.
 #
-# Write it to its OWN html. The default output is graph.html in the spec's
-# directory, which would overwrite the main graph sitting next to it:
+# A delta-<change>.yaml gets its own HTML by default:
 #   python <skill>/scripts/spec_render.py .specs/order-lifecycle/delta-cancel-shipped.yaml \
 #     --diff .specs/order-lifecycle/spec.yaml \
 #     --out .specs/order-lifecycle/delta-cancel-shipped.html
@@ -27,9 +26,8 @@
 # "added". So a modified behaviour keeps the id it shipped with, and a genuinely
 # new operation takes a new id.
 #
-# Lint has no delta-specific rule: spec_lint.py validates this file as an
-# ordinary behaviour spec and does NOT need the parent spec.yaml to exist. Only
-# the render above reads the parent, through --diff.
+# specg review reads the sibling spec.yaml. Record its base_fingerprint
+# before review; a changed base requires reconciliation, not a blind repin.
 #
 # Folding: when the change ships and the tests pass, merge these behaviours into
 # spec.yaml, bump its `version` (this file carries the number it becomes) and
@@ -38,6 +36,8 @@
 
 spec: order-lifecycle
 delta_of: order-lifecycle
+base_fingerprint: pending
+approval: pending
 title: Allow cancelling an order that has shipped
 version: 3
 status: proposed

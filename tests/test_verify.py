@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import spec_model
 import spec_verify
 import specg
+from spec_review import approval_key
 
 
 LINK = 'tests/test_cart.py::test_add'
@@ -150,6 +151,9 @@ behaviours:
                 return specg.main()
 
         self.verify(SKIP)
+        key = approval_key(spec_model.load_spec(self.spec).data)
+        with self.spec.open('a', encoding='utf-8') as stream:
+            stream.write(f'approval: {key}\n')
         self.assertEqual(cli('plan'), 0)
         self.assertEqual(cli('start', 'S-1'), 0)
         for case, expected, bucket in [(SKIP, 1, 'missing'), (PASS, 0, 'implemented')]:

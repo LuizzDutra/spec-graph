@@ -45,7 +45,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from spec_lifecycle import behaviour_key, read_results  # noqa: E402
+from spec_lifecycle import artifact, behaviour_key, read_results  # noqa: E402
 from spec_model import SpecError, _as_list, load_spec, run_command, validate  # noqa: E402
 
 BEH_IN_NAME = re.compile(r"BEH[-_]?(\d{3})(?!\d)")
@@ -139,7 +139,7 @@ def main() -> int:
     parser.add_argument("--render", action="store_true", help="re-render graph.html with the results")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    out = Path(args.out) if args.out else Path(args.spec).resolve().parent / "results.json"
+    out = Path(args.out) if args.out else artifact(Path(args.spec).resolve(), 'results.json')
     previous = read_results(out)
     if previous.get("generated") and "behaviours" in previous:
         marker = {"stale": True, "spec": previous.get("spec"), "run_id": uuid4().hex}
@@ -152,7 +152,7 @@ def main() -> int:
         if args.repo:
             sys.argv.extend(["--repo", args.repo])
         if render_main() == 0:
-            print(f"  graph   → {Path(args.spec).resolve().parent / 'graph.html'}")
+            print(f"  graph   → {artifact(Path(args.spec).resolve(), 'graph.html')}")
     return code
 
 

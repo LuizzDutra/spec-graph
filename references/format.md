@@ -12,6 +12,7 @@ This file owns the schema. `SKILL.md` owns the gates and the hard rules, `refere
 | `spec` | string | yes | kebab-case capability id, unique in the repo |
 | `title` | string | yes | human name shown in the graph |
 | `version` | int | yes | bump when a delta is folded in; starts at 1 |
+| `approval` | string | for behaviour execution | `pending` or the `sha256-…` fingerprint from the human-reviewed contract |
 | `status` | enum | yes | `draft`, `proposed`, `approved`, `implemented`, `superseded` — see Status lifecycle |
 | `tier` | enum | no | `micro`, `standard`, `machine`, `flow` — informational, the graph follows the data |
 | `link_style` | enum | no | `explicit` (default) or `name` — how tests find behaviours |
@@ -107,18 +108,21 @@ A `next:` list may point backwards: the layered layout is bounded, so a re-evalu
 
 ## Delta specs
 
-A behaviour change to code that already shipped gets its own file, `.specs/<capability>/delta-<change>.yaml`, and the shipped `spec.yaml` is not edited until the change lands. A delta carries the shared top-level fields plus four of its own.
+A behaviour change to code that already shipped gets its own file, `.specs/<capability>/delta-<change>.yaml`, and the shipped `spec.yaml` is not edited until the change lands. A delta carries the shared top-level fields plus the following:
 
 | field | type | notes |
 |---|---|---|
 | `delta_of` | string | the capability id this delta amends; the renderer keys on it to stop reporting absent behaviours as removed |
+| `base_fingerprint` | string | `sha256-…` of the parsed main spec at review time, including version, progress and test links |
 | `current` | string | what happens today, observably — the sentence a reviewer checks against the running system |
 | `new` | string | what must happen after the change |
 | `must_not_change` | list | `BEH-NNN` ids from the main spec that this change must leave alone; they are deliberately absent from the delta |
 
-`delta_of` is the only delta-specific thing the tooling reads: `spec_lint.py` validates the file as an ordinary behaviour spec and does not need the parent to exist, and only `spec_render.py --diff` reads the parent — an id present in both files with different content rings as changed, an id only in the delta rings as added, and nothing rings as removed. A modified behaviour therefore keeps the id it shipped with, and a genuinely new operation takes a new id.
+Run `specg review <delta>` beside the main `spec.yaml`. An unpinned delta reports the current `base_fingerprint` and exits 1. Check the base, record that field and repeat. If the base later changes, reconcile the delta and obtain a fresh review. `specg render <delta> --diff <main>` rings changed and added behaviours, never removals.
 
-Render it to its own file with `--out` in the same directory, or the default output overwrites `graph.html`. Folding: merge the behaviours into the main spec, bump that spec's `version` to the number the delta carries, and delete the delta. Start from `templates/delta.spec.yaml`; the wording of the mode is in `references/workflows.md`.
+`review --json` includes a **read-only** `fold.candidate`: matching behaviour, state, transition and flow-step ids replace whole entries; new ids append. Untouched entries and the main initial state remain. Check `errors` before using the preview. Protected behaviours, duplicate ids, invalid wiring, incompatible bases, changed shared requirements and the 15-behaviour limit can block a fold. Review the merged contract before recording its own approval; the delta fingerprint does not authorise the main file. Fold manually only when shipped.
+
+`delta-<change>.yaml` uses `delta-<change>.html`, `delta-<change>.plan.json`, `delta-<change>.results.json` and `history/delta-<change>/`, separate from the main spec.
 
 ## Refactor plans (`kind: refactor`)
 
@@ -201,6 +205,12 @@ Only a human moves a spec to `approved`. `spec_verify.py` never edits the file: 
 A spec can be born `proposed` while describing behaviour that already ships — a flow of the current request path plus a new feature, for instance. Mark the shipped behaviours `implemented` with their linked tests (teal until a run is recorded) and only the genuinely new ones `proposed`; the spec-level status stays `proposed` until the human approves.
 
 The graph paints four buckets, not six: `implemented` (teal without a test run, green with one), `untested`, `proposed`, `failing`. `approved` folds into `untested` — agreed and not built is untested, and a separate bucket told the reviewer nothing — while `draft` and `divergent` keep their own colours but stay out of the legend. Palette details belong to `references/renderer.md`.
+
+### Recording approval
+
+`specg review` reads the YAML without changing it. Compare against the latest snapshot or `--base <file>` to classify changes and list affected tests, refs and transitive `after` dependents. Shared requirement changes conservatively include all behaviours. `specg diff --json` also reports this impact.
+
+The fingerprint covers the parsed behaviour contract, including rules, scenarios, dependencies and shared policy. Top-level `approval`, `version`, `status`, `title` and `refs`, plus behaviour `title`, `status`, `tests` and `refs`, are excluded. Formatting changes do not affect it. A fingerprint detects changes, not who approved them. Never treat the command returning 0 as permission to implement. After explicit human approval, set `approval` to the reviewed fingerprint and `status: approved`. Legacy unrecorded approvals need the same review. A stale fingerprint blocks execution even if the status still says approved. Test-link changes remain subject to evidence freshness.
 
 ## plan.json and history/
 

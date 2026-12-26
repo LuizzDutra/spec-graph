@@ -3,6 +3,7 @@
 
     specg new order-lifecycle            scaffold .specs/order-lifecycle/spec.yaml
     specg status [spec]                  one screen: lint, behaviours, plan, history, evidence
+    specg review [spec] [--base file]    approval fingerprint, impact and read-only delta preview
     specg lint [spec]                    schema, ids, wiring, file refs
     specg render [spec]                  draw graph.html (prints the file URI)
     specg view [spec] [--tab …]          the same payload as a terminal view
@@ -45,16 +46,17 @@ import spec_lint  # noqa: E402
 import spec_model  # noqa: E402
 import spec_plan  # noqa: E402
 import spec_render  # noqa: E402
+import spec_review  # noqa: E402
 import spec_tests  # noqa: E402
 import spec_text  # noqa: E402
 import spec_verify  # noqa: E402
-from spec_lifecycle import current_results, read_results, reconcile, stale_plan  # noqa: E402
+from spec_lifecycle import artifact, current_results, read_results, reconcile, stale_plan  # noqa: E402
 from spec_model import SpecError, _as_list, git_state, load_spec, validate  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
 TEMPLATE = SCRIPTS.parent / "templates" / "spec.spec.yaml"
 COMMANDS = (
-    "new", "status", "lint", "render", "view", "verify", "link", "test", "checks",
+    "new", "status", "review", "lint", "render", "view", "verify", "link", "test", "checks",
     "plan", "next", "brief", "start", "done", "block",
     "archive", "list", "history", "show", "restore", "diff",
 )
@@ -154,7 +156,14 @@ def status(rest: list[str]) -> int:
         done = sum(1 for s in steps if s.get("status") == "done")
         print(f"  steps     {done}/{len(steps)} done")
 
-    results_path = spec.path.parent / 'results.json'
+    if data.get('kind', 'behaviour') == 'behaviour':
+        approval = spec_review.approval_state(data)
+        if approval == 'current' and data.get('delta_of'):
+            problem = spec_review.approval_problem(spec)
+            if problem:
+                approval = 'blocked: ' + problem
+        print(f"  approval  {approval}")
+    results_path = artifact(spec.path, 'results.json')
     results = current_results(data, read_results(results_path))
     plan = spec_plan.load_plan(spec.path)
     if plan.get('steps') and stale_plan(data, plan):
@@ -215,6 +224,10 @@ def main() -> int:
             return call(spec_plan, [args.command, str(spec_path)] + rest)
 
         spec_path, rest = take_spec(rest)
+        if args.command == 'review':
+            snapshots = spec_archive.snapshots(spec_path)
+            latest = snapshots[-1][0] / 'spec.yaml' if snapshots else None
+            return spec_review.review(spec_path, rest, latest)
         if args.command == "lint":
             return call(spec_lint, [str(spec_path)] + rest)
         if args.command == "render":

@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from spec_lifecycle import read_results  # noqa: E402
+from spec_lifecycle import artifact, read_results  # noqa: E402
 from spec_model import SpecError, build_payload, dump_payload, load_spec, validate  # noqa: E402
 
 
@@ -68,7 +68,7 @@ def main() -> int:
     report = validate(spec.data, spec.root, check_refs=not args.no_refs)
     results = load_results(args.results)
     if not args.results and spec.data.get('kind') != 'refactor':
-        results = read_results(spec.path.parent / 'results.json')
+        results = read_results(artifact(spec.path, 'results.json'))
     diff = None
     if args.diff:
         from spec_model import parse_yaml
@@ -86,7 +86,7 @@ def main() -> int:
     html = TEMPLATE.replace("__TITLE__", title.replace("&", "&amp;").replace("<", "&lt;"))
     html = html.replace("__DATA__", dump_payload(payload))
 
-    out = Path(args.out) if args.out else spec.path.parent / "graph.html"
+    out = Path(args.out) if args.out else artifact(spec.path, 'graph.html')
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
 
