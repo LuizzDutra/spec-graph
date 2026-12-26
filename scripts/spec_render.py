@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from spec_lifecycle import read_results  # noqa: E402
 from spec_model import SpecError, build_payload, dump_payload, load_spec, validate  # noqa: E402
 
 
@@ -66,6 +67,8 @@ def main() -> int:
 
     report = validate(spec.data, spec.root, check_refs=not args.no_refs)
     results = load_results(args.results)
+    if not args.results and spec.data.get('kind') != 'refactor':
+        results = read_results(spec.path.parent / 'results.json')
     diff = None
     if args.diff:
         from spec_model import parse_yaml
@@ -1465,7 +1468,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     const head = `<div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px">
         <span style="font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:${MUTED}">plan</span>
         <span style="font-size:12px">${PLAN.done}/${PLAN.steps.length} steps done</span>
-        ${PLAN.stale ? `<span class="tip" style="color:${PAL.missing}">plan.json is v${esc(PLAN.version)} and this spec is v${esc(DATA.version)} — rebuild it with specg plan</span>` : ""}
+        ${PLAN.stale ? `<span class="tip" style="color:${PAL.missing}">stale plan — rebuild it with specg plan</span>` : ""}
       </div>`;
     const cards = PLAN_ORDER.filter(k => groups[k]).concat(Object.keys(groups).filter(k => !PLAN_ORDER.includes(k)))
       .map(k => {
@@ -1500,6 +1503,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   const footBits = [DATA.source];
   if (rep.errors.length) footBits.push(`${rep.errors.length} lint error(s)`);
   if (rep.warnings.length) footBits.push(`${rep.warnings.length} warning${rep.warnings.length === 1 ? "" : "s"}`);
+  if (DATA.evidenceStale) footBits.push("stale evidence — run specg verify");
   footBits.push(DATA.rendered || DATA.generated || "");
   $("#foot").innerHTML = footBits.map((t, i) => i === 0 ? t : `<span>·</span><span>${t}</span>`).join("");
   const bannerFor = (list, cls, prefix) => {

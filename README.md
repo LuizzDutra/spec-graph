@@ -91,7 +91,7 @@ specg render .specs/order-cancellation/spec.yaml
 3. **Link a real test.** Write a failing test, add its ID to the behaviour's `tests` list and implement the rule. Set the behaviour's status to `implemented`. That label alone does not prove the test passed.
 4. **Verify and close.** Run `specg verify` to map JUnit XML results back to the graph. `specg done S-1` requires an implemented behaviour with passing test evidence. During development, `verify` can exit 1 because later behaviours are still untested. For final verification, the suite and every behaviour must pass; skipped or absent linked tests count as missing evidence.
 
-For example, in a pytest project, add this **top-level** block to `spec.yaml` before verification:
+For example, in a pytest project, add this **top-level** block to `spec.yaml` before planning:
 
 ```yaml
 repo:
@@ -99,6 +99,8 @@ repo:
     test: "python -m pytest -q --junitxml=reports/junit.xml"
     junit: reports/junit.xml
 ```
+
+Use `specg status` to check for stale plans or evidence. Rebuild a stale plan with `specg plan`; rerun `specg verify` when test links change. A regression reopens the affected step and prevents its dependents from closing.
 
 Under `BEH-001`, replace `tests: []` with the actual test ID, for example `tests: ["tests/test_orders.py::test_cancel_pending_order"]`. Review the configured command before running it. If CI already produced a report, use `specg verify --no-run --junit reports/junit.xml` instead.
 

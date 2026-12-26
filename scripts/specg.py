@@ -48,6 +48,7 @@ import spec_render  # noqa: E402
 import spec_tests  # noqa: E402
 import spec_text  # noqa: E402
 import spec_verify  # noqa: E402
+from spec_lifecycle import current_results, read_results, reconcile, stale_plan  # noqa: E402
 from spec_model import SpecError, _as_list, git_state, load_spec, validate  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -153,25 +154,30 @@ def status(rest: list[str]) -> int:
         done = sum(1 for s in steps if s.get("status") == "done")
         print(f"  steps     {done}/{len(steps)} done")
 
+    results_path = spec.path.parent / 'results.json'
+    results = current_results(data, read_results(results_path))
     plan = spec_plan.load_plan(spec.path)
-    if plan.get("steps"):
+    if plan.get('steps') and stale_plan(data, plan):
+        print('  plan      stale — run specg plan')
+    elif plan.get("steps"):
+        reconcile(data, plan['steps'], results)
+        for step in plan['steps']:
+            if step.get('reopened'):
+                print(f"  {step['id']} reopened: {step['reopened']}")
+            if step.get('force_reason'):
+                print(f"  {step['id']} exception: {step['force_reason']}")
         done = sum(1 for s in plan["steps"] if s.get("status") == "done")
         ready = [s["id"] for s in spec_plan.runnable(plan)]
         print(f"  plan      {done}/{len(plan['steps'])} done"
               + (f" · runnable {', '.join(ready)}" if ready else " · nothing runnable"))
 
-    results_path = spec.path.parent / "results.json"
-    if results_path.is_file():
-        try:
-            results = json.loads(results_path.read_text(encoding="utf-8"))
-            table = results.get("behaviours") or {}
-            passing = sum(1 for row in table.values() if row.get("status") == "pass")
-            failing = sum(1 for row in table.values() if row.get("status") == "fail")
-            missing = sum(1 for row in table.values() if row.get("status") == "missing")
-            untested = sum(1 for row in table.values() if not row.get("status") or row["status"] == "untested")
-            print(f"  evidence  {results.get('generated') or '?'}  {passing} pass · {failing} fail · {missing} missing · {untested} untested")
-        except (OSError, json.JSONDecodeError):
-            print("  evidence  results.json is unreadable")
+    if results.get('stale'):
+        print('  evidence  stale or incomplete — run specg verify')
+    if results.get('generated'):
+        table = results['behaviours']
+        counts = [f"{sum(row.get('status') == key for row in table.values())} {key}"
+                  for key in ('pass', 'fail', 'missing', 'untested')]
+        print(f"  evidence  {results['generated']}  {' · '.join(counts)}")
     else:
         print("  evidence  none — run: specg verify")
 

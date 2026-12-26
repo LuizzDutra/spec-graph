@@ -16,12 +16,13 @@ Exit codes: 0 suite and behaviours passed, 1 failure or incomplete evidence,
 results.json — written here, read by spec_render.py --results:
 
     {
+      "spec": "order-lifecycle", "version": 3, "run_id": "...",
       "generated": "2026-11-22T22:18:43-03:00",
       "command": "pytest -q --junitxml=reports/junit.xml",
       "exit_code": 0,
       "totals": {"tests": 14, "passed": 14, "failed": 0, "skipped": 0},
       "behaviours": {
-        "BEH-<nnn>": {"status": "pass",
+        "BEH-<nnn>": {"status": "pass", "fingerprint": "...",
                     "tests": [{"name": "tests/test_order.py::test_...", "ok": true}]}
       },
       "unmapped": ["tests/test_misc.py::test_smoke"]
@@ -38,11 +39,13 @@ import json
 import re
 import sys
 import xml.etree.ElementTree as ET
+from uuid import uuid4
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from spec_lifecycle import behaviour_key, read_results  # noqa: E402
 from spec_model import SpecError, _as_list, load_spec, run_command, validate  # noqa: E402
 
 BEH_IN_NAME = re.compile(r"BEH[-_]?(\d{3})(?!\d)")
@@ -136,7 +139,24 @@ def main() -> int:
     parser.add_argument("--render", action="store_true", help="re-render graph.html with the results")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    out = Path(args.out) if args.out else Path(args.spec).resolve().parent / "results.json"
+    previous = read_results(out)
+    if previous.get("generated") and "behaviours" in previous:
+        marker = {"stale": True, "spec": previous.get("spec"), "run_id": uuid4().hex}
+        out.write_text(json.dumps(marker), encoding="utf-8")
+    code = verify(args, out)
+    if args.render and (code != 2 or previous.get("generated")):
+        from spec_render import main as render_main
 
+        sys.argv = ["spec_render.py", args.spec, "--results", str(out), "--quiet"]
+        if args.repo:
+            sys.argv.extend(["--repo", args.repo])
+        if render_main() == 0:
+            print(f"  graph   → {Path(args.spec).resolve().parent / 'graph.html'}")
+    return code
+
+
+def verify(args, out: Path) -> int:
     try:
         spec = load_spec(args.spec, args.repo)
     except SpecError as exc:
@@ -186,6 +206,7 @@ def main() -> int:
     rows = []
     for beh in behaviours:
         row = evidence(beh, cases, allow_name_tokens=(link_style == "name"))
+        row["fingerprint"] = behaviour_key(spec.data, beh)
         table[str(beh["id"])] = row
         rows.append((str(beh["id"]), beh.get("title") or "", row["status"], len(row["tests"])))
 
@@ -197,6 +218,9 @@ def main() -> int:
         "skipped": sum(1 for c in cases if c["skipped"]),
     }
     results = {
+        "spec": spec.data["spec"],
+        "version": spec.data["version"],
+        "run_id": uuid4().hex,
         "generated": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
         "command": test_cmd if not args.no_run else None,
         "exit_code": exit_code,
@@ -206,7 +230,6 @@ def main() -> int:
         "unmapped": unmapped,
     }
 
-    out = Path(args.out) if args.out else spec.path.parent / "results.json"
     out.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
 
     if args.json:
@@ -228,13 +251,6 @@ def main() -> int:
         print(f"\n  results → {out}")
         if failed_behaviours:
             print(f"  failing behaviours: {', '.join(failed_behaviours)}")
-
-    if args.render:
-        from spec_render import main as render_main  # late import keeps scripts independent
-
-        sys.argv = ["spec_render.py", str(spec.path), "--results", str(out), "--quiet"]
-        render_main()
-        print(f"  graph   → {spec.path.parent / 'graph.html'}")
 
     incomplete = any(row['status'] != 'pass' for row in table.values())
     return 1 if exit_code or totals['failed'] or incomplete else 0

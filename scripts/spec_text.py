@@ -141,6 +141,8 @@ class View:
                 if buckets.get(name):
                     chips.append(self.paint(f"{self.mark(name)} {buckets[name]} {LABEL[name]}", name))
             out.append("   ".join(chips))
+        if p.get("evidenceStale"):
+            out.append(self.paint("! stale evidence — run specg verify", "missing"))
         run = p.get("generated")
         out.append("run: " + (str(run) if run else self.paint("none — every claim is unverified", "draft")))
         out.append(rule(self.w))
@@ -293,7 +295,7 @@ class View:
             return ["no plan.json next to this spec — run: specg plan"]
         out = [f"STEPS  {len(plan.get('steps') or [])}"]
         if str(plan.get("version")) != str(p.get("version")):
-            out.append(self.paint(f"! stale: plan v{plan.get('version')} ≠ spec v{p.get('version')} — run: specg plan", "fail"))
+            out.append(self.paint("! stale plan — run: specg plan", "fail"))
         out.append("")
         for step in plan.get("steps") or []:
             status = step.get("status") or "todo"

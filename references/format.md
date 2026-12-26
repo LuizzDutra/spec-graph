@@ -214,6 +214,7 @@ is committed.
   "spec": "order-lifecycle",
   "version": 3,
   "status": "approved",
+  "fingerprint": "…",
   "generated": "2026-11-30T18:03:11-03:00",
   "steps": [
     {"id": "S-1", "behaviour": "BEH-001", "title": "…", "depends_on": [], "status": "todo", "note": ""}
@@ -221,11 +222,17 @@ is committed.
 }
 ```
 
-Step status is `todo`, `doing`, `done` or `blocked`. A step id is allocated once and kept while its
-behaviour exists, so a note written by a child stays attached; a step whose behaviour left the file
-is dropped on the next `specg plan`, with a warning. The plan carries the spec's `version`: when the
-spec moves on, `next` / `start` / `done` refuse until it is rebuilt, and `spec_render.py` draws the
-Steps tab with a stale banner instead of pretending the steps still match.
+`specg plan` matches steps by behaviour id within a capability, preserves ids and notes, drops removed behaviours with a warning and rebuilds dependencies from `after`. A new version or changed planning fingerprint requires a rebuild, even when the author forgot to bump the version. Per-behaviour `status` and `tests` can change during implementation without invalidating the plan.
+
+- `start`: `todo` or `blocked` → `doing`. `block`: `todo` or `doing` → `blocked`. `done`: `doing` → `done`. Both `start` and `done` require completed dependencies.
+- A new or changed planning fingerprint starts a step at `todo`. Unchanged steps retain progress only while their completion remains valid. A regression or missing evidence reopens the step and completed dependents in the current view; the next plan write persists that state.
+- `done --force --why` can override evidence, not dependencies or transitions. The reason is independent of the ordinary note. The exception applies only to that behaviour content and verification run.
+
+### Evidence freshness
+
+`results.json` identifies the capability, spec version and verification run. Each row fingerprints the behaviour (including test links and status) and shared spec inputs. Changing one behaviour invalidates its row; changing shared requirements invalidates all rows. A version bump alone flags the report as stale but preserves unchanged rows for reconciliation. Run `specg verify` before shipping. Fingerprints track YAML inputs, not edits to source files or the age of externally supplied JUnit reports.
+
+A failed verification attempt invalidates prior evidence at its output path. Old results without fingerprints cannot close steps. After upgrading, run `specg verify` and rebuild legacy plans with `specg plan`; review any reopened work.
 
 `history/<YYYY-MM-DD>-v<N>/` holds `spec.yaml` byte for byte plus `meta.json`:
 

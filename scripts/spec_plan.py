@@ -31,7 +31,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from spec_model import SpecError, _as_list, load_spec  # noqa: E402
+from spec_lifecycle import behaviour_key, current_results, plan_key, read_results, reconcile, stale_plan  # noqa: E402
+from spec_model import SpecError, _as_list, load_spec, validate  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
 STEP_ORDER = ("todo", "doing", "done", "blocked")
@@ -55,9 +56,12 @@ def behaviours_of(spec) -> list[dict]:
     return [b for b in _as_list(spec.data.get("behaviours")) if isinstance(b, dict) and b.get("id")]
 
 
-def build_steps(spec) -> tuple[list[dict], list[str]]:
+def build_steps(spec, results=None) -> tuple[list[dict], list[str]]:
     behaviours = behaviours_of(spec)
-    previous = [s for s in (load_plan(spec.path).get("steps") or []) if isinstance(s, dict)]
+    prior = load_plan(spec.path)
+    if prior.get('spec') != spec.data.get('spec'):
+        prior = {}
+    previous = [s for s in (prior.get("steps") or []) if isinstance(s, dict)]
     previous_by_beh = {str(s.get("behaviour")): s for s in previous}
     previous_by_id = {str(s.get("id")): s for s in previous}
     warnings: list[str] = []
@@ -79,12 +83,16 @@ def build_steps(spec) -> tuple[list[dict], list[str]]:
         if not old.get("id"):
             next_id += 1
         step_of[bid] = sid
+        key = behaviour_key(spec.data, beh, planning=True)
+        unchanged = old.get('fingerprint') == key
         steps.append({
+            **{k: old[k] for k in ('force_reason', 'exception_run', 'exception_key') if k in old},
+            'fingerprint': key,
             "id": sid,
             "behaviour": bid,
             "title": beh.get("title") or "",
             "depends_on": [],
-            "status": old.get("status") or "todo",
+            "status": old.get("status", "todo") if unchanged else "todo",
             "note": old.get("note") or "",
         })
 
@@ -101,11 +109,10 @@ def build_steps(spec) -> tuple[list[dict], list[str]]:
                 deps.append(step_of[dep])
             elif dep not in by_id:
                 warnings.append(f"{step['behaviour']} waits on unknown behaviour {dep!r} (`after`)")
-        if not deps:
-            # No `after:` in the spec: keep whatever the plan file already says,
-            # so an order agreed by hand survives a refresh.
-            deps = [str(d) for d in _as_list((previous_by_id.get(step["id"]) or {}).get("depends_on"))]
         step["depends_on"] = deps
+    if results is None:
+        results = current_results(spec.data, read_results(spec.path.parent / 'results.json'))
+    reconcile(spec.data, steps, results)
     return steps, warnings
 
 
@@ -120,6 +127,7 @@ def save_plan(spec, steps: list[dict]) -> Path:
     path = plan_path(spec.path)
     payload = {
         "spec": spec.data.get("spec"),
+        "fingerprint": plan_key(spec.data),
         "version": spec.data.get("version"),
         "status": spec.data.get("status"),
         "generated": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
@@ -250,14 +258,17 @@ def main(argv: list[str] | None = None) -> int:
         if (spec.data.get("kind") or "behaviour") == "refactor":
             return _fail("a refactor plan already carries steps and checks; use spec_checks.py")
 
+        results = current_results(spec.data, read_results(spec.path.parent / 'results.json'))
         if args.command == "plan":
+            if validate(spec.data, spec.root, check_refs=False).errors:
+                return _fail('invalid spec — run specg lint before planning')
             status = spec.data.get("status")
             if status not in ("approved", "implemented") and not args.force:
                 return _fail(
                     f"spec is {status!r}: planning implementation before approval is self-approval. "
                     "Get the spec approved, or pass --force to explore the order."
                 )
-            steps, warnings = build_steps(spec)
+            steps, warnings = build_steps(spec, results)
             if not steps:
                 return _fail("the spec declares no behaviours to plan")
             path = save_plan(spec, steps)
@@ -279,11 +290,9 @@ def main(argv: list[str] | None = None) -> int:
         plan = load_plan(spec.path)
         if not plan.get("steps"):
             return _fail(f"no plan.json next to {spec.path} — run: plan {args.spec}")
-        if plan.get("version") != spec.data.get("version"):
-            return _fail(
-                f"plan.json was built for v{plan.get('version')} and the spec is v{spec.data.get('version')}: "
-                "steps no longer match behaviours. Refresh it: specg plan"
-            )
+        if stale_plan(spec.data, plan):
+            return _fail('stale plan: spec identity, version or planning content changed — run specg plan')
+        reconcile(spec.data, plan['steps'], results)
         plan["steps"] = [{**s, "title": s.get("title") or ""} for s in plan["steps"]]
 
         if args.command == "next":
@@ -298,7 +307,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.json:
                 print(json.dumps(ready, indent=2, ensure_ascii=False))
                 return 0
-            print("\n".join(f"{s['id']:5} {s['behaviour']}  {s['title']}" for s in ready))
+            for step in ready:
+                reason = f" — reopened: {step['reopened']}" if step.get('reopened') else ''
+                print(f"{step['id']:5} {step['behaviour']}  {step['title']}{reason}")
             if args.brief:
                 for step in ready:
                     print()
@@ -311,11 +322,18 @@ def main(argv: list[str] | None = None) -> int:
             print(brief(spec, step))
             return 0
 
-        if args.command == "start":
+        if spec.data.get('status') not in ('approved', 'implemented'):
+            return _fail('a preview plan cannot be executed before approval')
+        allowed = {'start': ('todo', 'blocked'), 'block': ('todo', 'doing'), 'done': ('doing',)}
+        if step['status'] not in allowed[args.command]:
+            return _fail(f"cannot {args.command} {step['id']} from {step['status']}")
+        if args.command in ('start', 'done'):
             blocking = [str(d) for d in _as_list(step.get("depends_on"))
                         if str(d) not in {str(s["id"]) for s in plan["steps"] if s.get("status") == "done"}]
             if blocking:
                 return _fail(f"{step['id']} waits on {', '.join(blocking)}")
+        if args.command == 'start':
+            step.pop('reopened', None)
             step["status"] = "doing"
             save_plan(spec, plan["steps"])
             print(f"✓ {step['id']} doing — {step['behaviour']} {step.get('title') or ''}")
@@ -337,21 +355,22 @@ def main(argv: list[str] | None = None) -> int:
                 problems.append(f"behaviour is {beh.get('status')!r}, not `implemented`")
             if not _as_list(beh.get("tests")):
                 problems.append("no tests linked in the spec")
-            results_path = spec.path.parent / "results.json"
-            if results_path.is_file():
-                row = (json.loads(results_path.read_text(encoding="utf-8")).get("behaviours") or {}).get(step["behaviour"]) or {}
-                if row.get("status") != "pass":
-                    problems.append(f"results.json says {row.get('status') or 'nothing'} for {step['behaviour']}")
-            else:
-                problems.append("no results.json — run specg verify")
-            if problems and not (args.force and args.why):
+            row = results.get('behaviours', {}).get(step['behaviour'], {})
+            if row.get('status') != 'pass':
+                problems.append(f"{step['behaviour']}: {row.get('status') or 'missing or stale evidence'} — run specg verify")
+            if problems and not (args.force and (args.why or '').strip()):
                 for problem in problems:
                     print(f"✗ {step['id']}: {problem}", file=sys.stderr)
                 print("  a step is done when its behaviour has a test that passed; "
                       "use --force --why \"...\" to record an exception", file=sys.stderr)
                 return 1
             step["status"] = "done"
-            note = args.note or ("forced: " + args.why if problems else "")
+            if problems:
+                step.update(force_reason=args.why.strip(), exception_run=results.get('run_id'),
+                            exception_key=behaviour_key(spec.data, beh))
+            else:
+                step.pop('exception_key', None)
+            note = args.note
             if note:
                 step["note"] = note
             save_plan(spec, plan["steps"])

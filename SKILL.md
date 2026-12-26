@@ -154,7 +154,7 @@ the normal case; anything after the command is forwarded to the underlying scrip
 
 The scripts behind it stay callable on their own — `spec_lint.py`, `spec_render.py`, `spec_text.py`,
 `spec_verify.py`, `spec_link.py`, `spec_checks.py`, `spec_tests.py`, `spec_plan.py`, `spec_archive.py` — and
-`spec_model.py` is the library the rest import.
+`spec_model.py` and `spec_lifecycle.py` share validation, projection and freshness rules.
 
 Exit codes, because "it printed something" is not a result:
 
@@ -166,8 +166,8 @@ Exit codes, because "it printed something" is not a result:
 | `spec_verify.py` | suite and all behaviours passed | suite failure or any `fail`, `missing` or `untested` behaviour | invalid spec, runner setup error or missing/unreadable JUnit |
 | `spec_checks.py` | every step's check satisfied | at least one check failed | — |
 | `spec_link.py --check` | every declared test id resolves | a declared id is stale | collection failed |
-| `spec_plan.py next` | a step is runnable | nothing runnable, or `plan.json` is from an older version | usage, unknown step |
-| `spec_plan.py done` | evidence present: behaviour `implemented`, linked test passing | refused — the step is not done, whatever a child reported | usage, unknown step |
+| `spec_plan.py next` | a step is runnable | nothing runnable, or the plan is stale | usage, unknown step |
+| `spec_plan.py done` | active step closed with current evidence or a recorded exception | refused — the step is not done, whatever a child reported | usage, unknown step |
 | `spec_archive.py archive` | snapshot written | lint refused it (use `--force` to keep it anyway) | usage, missing spec |
 | `spec_archive.py diff` | the two versions match | they differ | no snapshot to compare against |
 
@@ -197,12 +197,9 @@ when they are not.
 5. `specg block S-2 --note "why"` when a step stops — the note lands in the plan, not only in chat.
 
 A child flips only its own behaviours and never the spec's `version` or `status`; every brief says
-so. When the spec's version moves, `plan.json` is stale, and `next` / `start` / `done` refuse until
-`specg plan` rebuilds it — a step id that no longer matches its behaviour is worse than no plan.
-A rebuilt plan does not inherit step status: a step whose behaviour an amendment just added reads
-`todo` even when the behaviour is already `implemented` and the verify run that produced its
-evidence has passed. Close those steps with `specg done` after the rebuild instead of trusting the
-plan to have picked up the evidence.
+so. Rebuild with `specg plan` after a version or planning change. Unchanged behaviours keep their step ids and valid progress. New or rewritten steps start at `todo`; use `start` before `done`, even for existing implementations. Resume a blocked step with `start`.
+
+Changing a test link requires fresh verification, not a new plan. `specg status` reports stale evidence and regressions. A completed step without current passing evidence reopens, as do its completed dependents. See `references/format.md` for the reconciliation rules.
 
 Closing a delegated implementation is the parent's last pass over the spec: after the final code
 lands, re-run `lint` and sweep the refs and count-bearing notes before reporting done — the
