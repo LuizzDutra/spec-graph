@@ -865,7 +865,7 @@ def effective_bucket(status: str, result: str, has_run: bool) -> str:
     """
     if result == "fail":
         return "fail"
-    if status == "implemented" and result == "missing":
+    if status == "implemented" and has_run and result != "pass":
         return "missing"
     if status == "implemented" and not has_run:
         return "unverified"

@@ -89,7 +89,7 @@ specg render .specs/order-cancellation/spec.yaml
 1. **Review the proposal.** Resolve open questions, such as the shipped-order case, in the YAML. Render again and get explicit approval before setting the top-level `status: approved`.
 2. **Plan one behaviour at a time.** Run `specg plan`, then `specg next --brief` and `specg start S-1` for the first step.
 3. **Link a real test.** Write a failing test, add its ID to the behaviour's `tests` list and implement the rule. Set the behaviour's status to `implemented`. That label alone does not prove the test passed.
-4. **Verify and close.** Run `specg verify` to map JUnit XML results back to the graph. `specg done S-1` requires an implemented behaviour with passing test evidence.
+4. **Verify and close.** Run `specg verify` to map JUnit XML results back to the graph. `specg done S-1` requires an implemented behaviour with passing test evidence. During development, `verify` can exit 1 because later behaviours are still untested. For final verification, the suite and every behaviour must pass; skipped or absent linked tests count as missing evidence.
 
 For example, in a pytest project, add this **top-level** block to `spec.yaml` before verification:
 

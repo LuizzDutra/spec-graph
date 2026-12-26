@@ -166,7 +166,8 @@ To mark the graph from an existing JUnit file instead of running the suite (CI a
 Then:
 
 - **fail** → the behaviour is `divergent`. Open the failing test, decide whether code or spec is wrong, and say which. Do not soften it to "mostly working".
-- **missing** → the declared test is not in the report. Check the path, the test name, and the JUnit reporter before editing anything.
+- **missing** → at least one declared test was absent, ambiguous or skipped. Inspect the `missing` and `skipped` lists. Check the exact id, selection, skip reason and JUnit reporter before editing anything.
+- **untested** → no links or matching opt-in name tokens. Link a real test before claiming coverage.
 - **unmapped tests** → tests that belong to no behaviour. Either they are legacy or a behaviour is missing. List them; do not silently ignore. `spec_link.py` scores them against behaviour titles and proposes links.
 
 ## refactor

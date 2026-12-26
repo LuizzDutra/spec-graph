@@ -294,7 +294,9 @@ When a test is also cited in `refs` as evidence, a rename breaks two things: `sp
 
 TRX (dotnet), TAP and plain console output are not JUnit: convert them (`trx2junit`, `tap-junit`) and point `repo.commands.junit` at the result. A missing report is a setup error — the verifier exits 2 and says so; it never reports a green run.
 
-A `BEH-NNN` token in the test name is not the mapping: links are matched by the declared `tests:` entry, so renaming a test drops the behaviour to `missing` until the entry follows.
+Verification requires every declared id, including class and parameter names. A same-named test in another module cannot satisfy a qualified link. A bare name must resolve to a single JUnit identity. With `link_style: name`, matching tokens supplement explicit links but never replace missing ones.
+
+A failure takes precedence over incomplete evidence. Otherwise an absent, ambiguous or skipped test makes the behaviour `missing`; no links and no matching tokens means `untested`. Both block a passing verdict. The result row lists missing and skipped ids separately. Even an unmapped failure fails the suite without changing unrelated behaviour results.
 
 ## Parser subset
 

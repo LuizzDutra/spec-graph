@@ -168,7 +168,8 @@ def status(rest: list[str]) -> int:
             passing = sum(1 for row in table.values() if row.get("status") == "pass")
             failing = sum(1 for row in table.values() if row.get("status") == "fail")
             missing = sum(1 for row in table.values() if row.get("status") == "missing")
-            print(f"  evidence  {results.get('generated') or '?'}  {passing} pass · {failing} fail · {missing} missing")
+            untested = sum(1 for row in table.values() if not row.get("status") or row["status"] == "untested")
+            print(f"  evidence  {results.get('generated') or '?'}  {passing} pass · {failing} fail · {missing} missing · {untested} untested")
         except (OSError, json.JSONDecodeError):
             print("  evidence  results.json is unreadable")
     else:

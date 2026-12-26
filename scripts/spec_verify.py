@@ -6,14 +6,12 @@ Usage:
     python spec_verify.py spec.yaml --no-run --junit reports/junit.xml
     python spec_verify.py spec.yaml --render          # verify, then redraw the graph
 
-Matching rules, in order:
-  1. exact test id declared in the behaviour (`tests:` entries)
-  2. same test function name, different path
-  3. a BEH-NNN token in the test name (test_BEH_004_paying_twice)
+Every declared link must run and pass. Qualified ids match the full JUnit
+identity; a bare name must be unique. Name tokens require link_style: name.
 
 Writes `<spec dir>/results.json` and, with --render, refreshes `graph.html`.
-Exit codes: 0 every declared behaviour passed, 1 a behaviour failed or is
-missing, 2 no JUnit report (a setup error, never a green run).
+Exit codes: 0 suite and behaviours passed, 1 failure or incomplete evidence,
+2 invalid spec, runner setup error or unreadable JUnit report.
 
 results.json — written here, read by spec_render.py --results:
 
@@ -29,9 +27,8 @@ results.json — written here, read by spec_render.py --results:
       "unmapped": ["tests/test_misc.py::test_smoke"]
     }
 
-behaviours.<id>.status is "pass", "fail" or "missing"; an absent entry means
-the behaviour declares no test. The graph keys its green/red off this file's
-presence: without it, an `implemented` behaviour stays teal.
+Each row has status pass, fail, missing (including skipped) or untested
+(no links or matching tokens), plus missing and skipped test id lists.
 """
 
 from __future__ import annotations
@@ -39,7 +36,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -49,7 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from spec_model import SpecError, _as_list, load_spec, run_command, validate  # noqa: E402
 
-BEH_IN_NAME = re.compile(r"BEH[-_]?(\d{3})")
+BEH_IN_NAME = re.compile(r"BEH[-_]?(\d{3})(?!\d)")
 
 
 def junit_tests(path: Path) -> list[dict]:
@@ -63,7 +59,7 @@ def junit_tests(path: Path) -> list[dict]:
         error = case.find("error")
         bad = failure if failure is not None else error
         failed = bad is not None
-        skipped = case.find("skipped") is not None
+        skipped = not failed and case.find("skipped") is not None
         cases.append(
             {
                 "classname": classname,
@@ -83,34 +79,51 @@ def full_id(case: dict) -> str:
     name = case["name"]
     if not classname:
         return name
-    parts = classname.split(".")
-    # tests.test_order -> tests/test_order.py ; tests.test_order.TestX -> tests/test_order.py::TestX
-    for idx in range(len(parts), 0, -1):
-        candidate = "/".join(parts[:idx]) + ".py"
-        rest = parts[idx:]
-        if rest:
-            return candidate + "::" + "::".join(rest) + "::" + name
-        return candidate + "::" + name
-    return name
+    return classname.replace('.', '/') + '.py::' + name
 
 
-def match(behaviour: dict, cases: list[dict], allow_name_tokens: bool = False) -> list[dict]:
-    declared = [str(t) for t in _as_list(behaviour.get("tests"))]
-    out = []
+def junit_identity(node: str) -> tuple[str, str]:
+    """JUnit folds the pytest module and class path into one dotted classname."""
+    base, bracket, params = node.partition('[')
+    path, *parents, name = base.split('::')
+    module = path.removesuffix('.py').replace('/', '.')
+    return '.'.join([module, *parents]), name + bracket + params
+
+
+def evidence(behaviour: dict, cases: list[dict], allow_name_tokens: bool) -> dict:
+    declared = {str(t) for t in _as_list(behaviour.get('tests'))}
+    qualified = {junit_identity(t): t for t in declared if '::' in t.partition('[')[0]}
+    bare = declared - set(qualified.values())
+    owners = {name: set() for name in bare}
     for case in cases:
-        fid = full_id(case)
-        hit = False
-        for want in declared:
-            if fid == want or fid.endswith("::" + want.split("::")[-1]) or want.split("::")[-1] == case["name"]:
-                hit = True
-                break
-        if not hit and allow_name_tokens:
-            m = BEH_IN_NAME.search(case["name"]) or BEH_IN_NAME.search(fid)
-            if m and f"BEH-{m.group(1)}" == behaviour.get("id"):
-                hit = True
-        if hit:
-            out.append({"name": fid or case["name"], "ok": case["ok"], "skipped": case["skipped"], "time": case["time"]})
-    return out
+        if case['name'] in bare:
+            owners[case['name']].add(case['classname'])
+
+    missing = declared.copy()
+    hits = []
+    for case in cases:
+        name = case['name']
+        node = qualified.get((case['classname'], name))
+        unique = name in owners and len(owners[name]) == 1
+        token = BEH_IN_NAME.search(name) if allow_name_tokens else None
+        if not (node or unique or (token and f'BEH-{token.group(1)}' == behaviour['id'])):
+            continue
+        if node:
+            missing.discard(node)
+        if unique:
+            missing.discard(name)
+        hits.append({'name': node or full_id(case), 'ok': case['ok'],
+                     'skipped': case['skipped'], 'time': case['time']})
+        case['mapped'] = True
+
+    skipped = sorted({h['name'] for h in hits if h['skipped']})
+    if any(not h['ok'] and not h['skipped'] for h in hits):
+        status = 'fail'
+    elif missing or skipped:
+        status = 'missing'
+    else:
+        status = 'pass' if hits else 'untested'
+    return {'status': status, 'tests': hits, 'missing': sorted(missing), 'skipped': skipped}
 
 
 def main() -> int:
@@ -134,7 +147,10 @@ def main() -> int:
         print("✗ this is a refactor plan; run spec_checks.py, not spec_verify.py", file=sys.stderr)
         return 2
 
-    report = validate(spec.data, spec.root, check_refs=False)
+    report = validate(spec.data, spec.root)
+    if report.errors:
+        print(f"✗ {len(report.errors)} lint error(s) in the spec; run specg lint", file=sys.stderr)
+        return 2
     commands = ((spec.data.get("repo") or {}).get("commands") or {})
     test_cmd = commands.get("test")
     junit_rel = args.junit or commands.get("junit") or "reports/junit.xml"
@@ -159,26 +175,21 @@ def main() -> int:
         print("  Add `--junitxml=<path>` (pytest) or an equivalent reporter, and set repo.commands.junit.", file=sys.stderr)
         return 2
 
-    cases = junit_tests(junit_path)
+    try:
+        cases = junit_tests(junit_path)
+    except (ET.ParseError, OSError, ValueError, LookupError) as exc:
+        print(f"✗ invalid JUnit report at {junit_path}: {exc}", file=sys.stderr)
+        return 2
     link_style = str(spec.data.get("link_style") or "explicit")
     behaviours = [b for b in (spec.data.get("behaviours") or []) if isinstance(b, dict) and b.get("id")]
     table: dict[str, dict] = {}
     rows = []
     for beh in behaviours:
-        hits = match(beh, cases, allow_name_tokens=(link_style == "name"))
-        if hits and any(not h["ok"] and not h["skipped"] for h in hits):
-            status = "fail"
-        elif hits:
-            status = "pass"
-        elif _as_list(beh.get("tests")):
-            status = "missing"
-        else:
-            status = ""
-        table[str(beh["id"])] = {"status": status, "tests": hits}
-        rows.append((str(beh["id"]), beh.get("title") or "", status, len(hits)))
+        row = evidence(beh, cases, allow_name_tokens=(link_style == "name"))
+        table[str(beh["id"])] = row
+        rows.append((str(beh["id"]), beh.get("title") or "", row["status"], len(row["tests"])))
 
-    mapped = {h["name"] for b in table.values() for h in b["tests"]}
-    unmapped = [full_id(c) for c in cases if full_id(c) not in mapped]
+    unmapped = [full_id(c) for c in cases if not c.get('mapped')]
     totals = {
         "tests": len(cases),
         "passed": sum(1 for c in cases if c["ok"]),
@@ -203,9 +214,11 @@ def main() -> int:
     else:
         print()
         for bid, title, status, n in rows:
-            mark = {"pass": "✓", "fail": "✗", "missing": "?", "": "·"}[status]
-            label = {"pass": "pass", "fail": "FAIL", "missing": "no match", "": "no tests"}[status]
-            print(f"  {mark} {bid}  {label:<8} {n} test(s)  {title}")
+            mark = {"pass": "✓", "fail": "✗", "missing": "?", "untested": "·"}[status]
+            print(f"  {mark} {bid}  {status:<8} {n} test(s)  {title}")
+            for reason in ('missing', 'skipped'):
+                for node in table[bid][reason]:
+                    print(f"      {reason}: {node}")
         print()
         print(f"  {totals['tests']} tests · {totals['passed']} passed · {totals['failed']} failed · {totals['skipped']} skipped")
         if unmapped:
@@ -223,9 +236,8 @@ def main() -> int:
         render_main()
         print(f"  graph   → {spec.path.parent / 'graph.html'}")
 
-    if report.errors:
-        print(f"\n  ! {len(report.errors)} lint error(s) in the spec; run spec_lint.py", file=sys.stderr)
-    return 1 if totals["failed"] else 0
+    incomplete = any(row['status'] != 'pass' for row in table.values())
+    return 1 if exit_code or totals['failed'] or incomplete else 0
 
 
 if __name__ == "__main__":

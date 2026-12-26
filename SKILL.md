@@ -42,7 +42,7 @@ One row per mode; the exact wording, the ASSUMPTIONS/OPEN QUESTIONS blocks and t
 | **ingest** | normalise a spec the user handed over without changing intent; label every inference | stop. An ingested spec is not an approved spec |
 | **amend** | delta spec for shipped behaviour: only the affected subgraph, own HTML, `--diff` for rings | stop. Fold into the main spec only after it ships |
 | **implement** | one behaviour per red-green cycle: skeleton → real test → link → minimal code, step by step with `specg plan` / `next` / `done` | the suite green, per behaviour |
-| **verify** | run the repo's tests, map JUnit onto behaviours, re-render | no `fail`, no `missing` |
+| **verify** | run the repo's tests, map JUnit onto behaviours, re-render | suite green and every behaviour `pass` |
 | **refactor** | plan with a checkable goal, invariants, checks, ordered steps (`kind: refactor`) | every check green, no step `done` while its check is red |
 
 The refactor mode is where plans go wrong in practice — read `references/refactor-playbook.md` before the second step of any plan bigger than a couple of files.
@@ -163,7 +163,7 @@ Exit codes, because "it printed something" is not a result:
 | `spec_lint.py` | no errors (warnings are fine) | schema, ref or wiring error | — |
 | `spec_render.py` | written, lint clean | written **with a red banner** — lint failed, not evidence | — |
 | `spec_text.py` | printed, lint clean | printed **with a red banner** — lint failed, not evidence | the spec does not load |
-| `spec_verify.py` | every declared behaviour passed | a behaviour failed or is missing | no JUnit report: a setup error, never a green run |
+| `spec_verify.py` | suite and all behaviours passed | suite failure or any `fail`, `missing` or `untested` behaviour | invalid spec, runner setup error or missing/unreadable JUnit |
 | `spec_checks.py` | every step's check satisfied | at least one check failed | — |
 | `spec_link.py --check` | every declared test id resolves | a declared id is stale | collection failed |
 | `spec_plan.py next` | a step is runnable | nothing runnable, or `plan.json` is from an older version | usage, unknown step |
@@ -193,7 +193,7 @@ when they are not.
    before approval is self-approval.
 2. `specg next --brief` → hand each brief to a child (or do it yourself), one behaviour at a time.
 3. `specg start S-2` before work. Follow the red-green cycle in `references/workflows.md`, then run `specg verify` to refresh `results.json` and the graph.
-4. `specg done S-2` only when the behaviour is `implemented` and its linked test evidence says `pass`. `--force --why "…"` records an exception, not evidence.
+4. `specg done S-2` only when the behaviour is `implemented` and its linked test evidence says `pass`. Pending behaviours can keep `verify` at exit 1 during development; inspect the rows before closing the current step. Never close on a setup error. `--force --why "…"` records an exception, not evidence.
 5. `specg block S-2 --note "why"` when a step stops — the note lands in the plan, not only in chat.
 
 A child flips only its own behaviours and never the spec's `version` or `status`; every brief says
@@ -273,7 +273,7 @@ For terminal review, use `specg view` (`--tab trace`, `--width`, `NO_COLOR`). It
 - [ ] **Draft:** check the hard rules, pass `specg lint` and review warnings.
 - [ ] **Approval:** share the current render and obtain explicit user approval in a later turn before implementation.
 - [ ] **Implementation:** after the final edit, refresh refs and measured counts, then re-lint.
-- [ ] **Behaviour evidence:** `specg link --check` passes; `specg verify` reports no `fail` or `missing`. Close passing steps with `specg done`.
+- [ ] **Behaviour evidence:** `specg link --check` passes; `specg verify` exits 0 for the completed spec. Close passing steps with `specg done`.
 - [ ] **Refactor evidence:** `specg checks` passes for every completed step. Triage unmapped tests.
 - [ ] **Record:** archive before substantive amendments and at green completion. Fold in shipped deltas and follow the commit rules in Artifacts.
 
