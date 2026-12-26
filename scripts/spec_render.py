@@ -41,11 +41,14 @@ def diff_specs(old_data: dict, new_data: dict) -> dict:
         return out
 
     old, new = index(old_data), index(new_data)
-    return {
-        "added": sorted(set(new) - set(old)),
-        "removed": sorted(set(old) - set(new)),
-        "changed": sorted(bid for bid in set(old) & set(new) if old[bid] != new[bid]),
-    }
+    changed = sorted(bid for bid in old.keys() & new.keys() if old[bid] != new[bid])
+    fields = {}
+    for bid in changed:
+        before, after = json.loads(old[bid]), json.loads(new[bid])
+        fields[bid] = {key: {'before': before.get(key), 'after': after.get(key)}
+                       for key in sorted(before.keys() | after.keys()) if before.get(key) != after.get(key)}
+    return {'added': sorted(new.keys() - old.keys()), 'removed': sorted(old.keys() - new.keys()),
+            'changed': changed, 'fields': fields}
 
 
 def main() -> int:
@@ -57,6 +60,7 @@ def main() -> int:
     parser.add_argument("--diff", help="previous spec.yaml to diff against")
     parser.add_argument("--no-refs", action="store_true", help="skip file/symbol existence checks")
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument('--json', action='store_true', help='print the graph URI, counts, lint and diff as JSON')
     args = parser.parse_args()
 
     try:
@@ -67,8 +71,9 @@ def main() -> int:
 
     report = validate(spec.data, spec.root, check_refs=not args.no_refs)
     results = load_results(args.results)
-    if not args.results and spec.data.get('kind') != 'refactor':
-        results = read_results(artifact(spec.path, 'results.json'))
+    if not args.results:
+        name = 'checks.json' if spec.data.get('kind') == 'refactor' else 'results.json'
+        results = read_results(artifact(spec.path, name))
     diff = None
     if args.diff:
         from spec_model import parse_yaml
@@ -90,7 +95,10 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
 
-    if not args.quiet:
+    if args.json:
+        print(json.dumps({'uri': out.resolve().as_uri(), 'counts': payload['counts'],
+                          'lint': payload['report'], 'diff': payload['diff']}, ensure_ascii=False))
+    elif not args.quiet:
         print(out.resolve().as_uri())
         if report.errors:
             print(f"  ! {len(report.errors)} lint error(s) — the graph shows them, but fix the spec first")
@@ -188,6 +196,10 @@ TEMPLATE = r"""<!DOCTYPE html>
   .ref.bad{color:#cf222e}
   .ref button{border:0;background:transparent;color:var(--acc);cursor:pointer;font:inherit;font-size:10px;margin-left:auto;white-space:nowrap}
   .tdot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
+  #review{margin:8px 0;font-size:12px;overflow-wrap:anywhere}
+  #review summary{cursor:pointer;color:var(--accent);font-weight:600}
+  #review button{display:block;text-align:left;margin:5px 0;max-width:100%}
+  #inspector pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px var(--mono)}
   .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
   .acts .btn{width:100%;text-align:center}
   .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;align-content:start;
@@ -230,6 +242,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     <p class="obj" id="h-obj"></p>
     <div class="stats" id="h-stats"></div>
   </header>
+  <details id="review" hidden><summary></summary><div></div></details>
   <div class="toolbar">
     <nav class="tabs" role="tablist">
       <button class="tab" id="tab-graph" role="tab" data-tab="graph">Graph</button>
@@ -351,14 +364,24 @@ TEMPLATE = r"""<!DOCTYPE html>
     DATA.behaviours.forEach(b => { const e = effective(b); tally[e] = (tally[e] || 0) + 1; });
     const jumpFor = k => ({ implemented: "implemented", unverified: "implemented", missing: "missing",
                             proposed: "proposed", fail: "fail" }[k] || "");
-    stats = [["behaviours", c.behaviours, false, ""]];
+    const coverage = DATA.report.stats.coverage;
+    const scenarios = DATA.behaviours.reduce((n, b) => n + b.scenarios.length, 0);
+    stats = [['behaviours', c.behaviours, false, ''], ['scenarios', scenarios, false, '']];
+    if (coverage) {
+      const links = coverage.behaviours;
+      stats.push(['test-linked', `${links.covered}/${links.total}`, false, '']);
+      for (const key of ['transitions', 'steps']) {
+        const row = coverage[key];
+        if (row.total) stats.push([`${key} linked`, `${row.covered}/${row.total}`, false, '']);
+      }
+    }
     ORDER.forEach(k => {
       if (!tally[k]) return;
       stats.push([RANK_LABEL[k], tally[k], k === "fail" || k === "divergent" || k === "missing", jumpFor(k)]);
     });
     stats.push(
       ["dead refs", c.deadRefs, c.deadRefs > 0, ""],
-      [c.uncoveredTransitions === 1 ? "uncovered transition" : "uncovered transitions", c.uncoveredTransitions, c.uncoveredTransitions > 0, ""],
+      ...(c.uncoveredTransitions ? [[c.uncoveredTransitions === 1 ? 'uncovered transition' : 'uncovered transitions', c.uncoveredTransitions, true, '']] : []),
     );
   }
   $("#h-stats").innerHTML = stats.map(([label, n, bad, jump]) =>
@@ -391,7 +414,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     if (tab === "trace") { IS_REF ? renderChecks() : renderTrace(); }
     if (tab === "table") { IS_REF ? renderStepTable() : renderTable(); }
     if (tab === "plan") { renderPlan(); }
-    if (tab !== "graph") $("#inspector").classList.remove("open");
+    if (!state.anchor && tab !== 'graph') insp.classList.remove('open');
   }
   $$(".tab").forEach(b => b.addEventListener("click", () => setTab(b.dataset.tab)));
 
@@ -444,11 +467,23 @@ TEMPLATE = r"""<!DOCTYPE html>
 
   // ---- inspector ---------------------------------------------------------
   const insp = $("#inspector");
+  function setAnchor(id) {
+    state.anchor = id;
+    const url = new URL(location.href);
+    url.hash = id ? encodeURIComponent(id) : '';
+    if (url.href !== location.href) {
+      try { history.replaceState(null, '', url.href); } catch (err) {
+        if (err.name !== 'SecurityError') throw err;
+      }
+    }
+    return url.href;
+  }
   function closeInspector() {
+    setAnchor('');
     state.sel = null;
     insp.classList.remove("open");
     if (state.tab === "graph") { state.fitted = false; draw(); }
-    renderCards();
+    else applyFilters();
   }
   function focusNode(id) {
     const m = window.__model, vt = window.__vt;
@@ -462,8 +497,11 @@ TEMPLATE = r"""<!DOCTYPE html>
     vt.y = H / 2 - n.y * vt.k;
     window.__applyView();
   }
-  function openInspector(html, focusId) {
-    insp.innerHTML = `<div class="ihead"><button class="close" aria-label="close">×</button></div>` + html;
+  function openInspector(html, focusId, anchor = '') {
+    const url = setAnchor(anchor);
+    const link = anchor ? `<button class="btn" data-copy="${esc(url)}">Copy link</button>` : '';
+    insp.innerHTML = `<div class="ihead">${link}<button class="close" aria-label="close">×</button></div>` + html;
+    insp.scrollTop = 0;
     insp.classList.add("open");
     if (state.tab === "graph") { state.fitted = false; draw(); focusNode(focusId); }
     // Below 880px the panel is a block under the graph: opening it out of view
@@ -508,23 +546,26 @@ TEMPLATE = r"""<!DOCTYPE html>
         ${s.given.length ? `<div><span class="kw">given</span><ul class="tight">${s.given.map(g => `<li>${esc(g)}</li>`).join("")}</ul></div>` : ""}
         <div><span class="kw">when</span><div>${esc(s.when)}</div></div>
         <div><span class="kw">then</span><ul class="tight">${s.then.map(t => `<li>${esc(t)}</li>`).join("")}</ul></div></div>`).join("");
-    const tests = b.tests.length
-      ? b.tests.map(t => {
-          const r = (b.results || []).find(x => x.name === t) || (b.results || [])[0];
-          const ok = r ? r.ok : null;
-          const dot = ok === true ? PAL.implemented : ok === false ? PAL.fail : MUTED;
-          return `<div class="ref"><span class="tdot" style="background:${dot}"></span><span>${t}</span></div>`;
-        }).join("")
-      : `<div class="tip">no test linked yet</div>`;
+    const tests = b.tests.map(t => {
+      const hits = b.results.filter(r => r.name === t || r.links?.includes(t));
+      const label = hits.some(r => !r.ok && !r.skipped) ? 'failed' : hits.some(r => r.skipped) ? 'skipped'
+        : b.missing.includes(t) ? 'missing' : hits.length ? 'passed' : 'unverified';
+      const dot = label === 'passed' ? PAL.implemented : label === 'failed' ? PAL.fail : MUTED;
+      return `<div class="ref"><span class="tdot" style="background:${dot}"></span><span>${esc(t)} · ${label}</span></div>`;
+    }).join('');
+    const changes = Object.entries(DATA.diff?.fields?.[id] || {}).map(([field, values]) =>
+      `<details><summary>${esc(field)}</summary><b>Before</b><pre>${esc(JSON.stringify(values.before, null, 2))}</pre>
+       <b>Proposed</b><pre>${esc(JSON.stringify(values.after, null, 2))}</pre></details>`).join('');
     openInspector(`
-      <h2>${b.title}</h2>
-      <div class="sub">${b.id} · <span style="color:${PAL[eff]}">${RANK_LABEL[eff]}</span>${tr ? " · " + tr.id + " " + tr.event : ""}</div>
-      <p class="rule">${b.rule}</p>
+      <h2>${esc(b.title)}</h2>
+      <div class="sub">${esc(b.id)} · ${esc(b.status)} · <span style="color:${PAL[eff]}">${RANK_LABEL[eff]}</span>${tr ? ' · ' + esc(tr.id + ' ' + tr.event) : ''}</div>
+      <p class="rule">${esc(b.rule)}</p>
+      ${changes ? `<div class="sec"><h3>Changes</h3>${changes}</div>` : ''}
       <div class="sec"><h3>Scenarios (${b.scenarios.length})</h3>${sc}</div>
-      <div class="sec"><h3>Tests</h3>${tests}</div>
+      <div class="sec"><h3>Tests</h3><div class="tip">${esc(b.reason)}</div>${tests}</div>
       <div class="sec"><h3>Repo references</h3>${refRows(b.refs)}</div>
       <div class="acts"><button class="btn" ${copyPrompt(`Change ${b.id} (${b.title}) in ${DATA.source}. Ask me what I want different, then show the spec diff before touching code.`)}>Copy behaviour change prompt</button></div>
-    `, tr ? tr.from[0] : "");
+    `, tr ? tr.from[0] : '', id);
     $$("[data-scen]", insp).forEach(el => el.addEventListener("click", () => showScenario(el.dataset.scen)));
   }
   function scenarioEntry(id) {
@@ -554,7 +595,7 @@ TEMPLATE = r"""<!DOCTYPE html>
           <span class="tdot" style="background:${PAL[effOf(b.id)]}"></span>
           <span>${b.id} ${esc(b.title)}</span><button>open</button></div></div>
       <div class="acts"><button class="btn" ${copyPrompt(`Change ${sc.id} of ${b.id} in ${DATA.source}. Ask me what I want different, then show the spec diff before touching code.`)}>Copy scenario change prompt</button></div>
-    `);
+    `, '', id);
     $$("[data-open-beh]", insp).forEach(row => row.addEventListener("click", () => showBehaviour(row.dataset.openBeh)));
   }
   function metaEntry(id) {
@@ -977,7 +1018,7 @@ TEMPLATE = r"""<!DOCTYPE html>
       suppressClick = moved;   // a pan must not open the panel it started on
       if (moved) return;
       const hit = e.target && e.target.closest ? e.target.closest("[data-hit]") : null;
-      if (!hit) { state.sel = null; insp.classList.remove("open"); draw(); }
+      if (!hit) closeInspector();
     };
     // Stop the click a drag would otherwise deliver to the node.
     svg.addEventListener("click", e => {
@@ -1346,7 +1387,7 @@ TEMPLATE = r"""<!DOCTYPE html>
       </div>
       <div class="sec"><h3>Touches</h3>${touches}</div>
       <div class="acts"><button class="btn" data-copy="In ${esc(DATA.source)}, mark step ${esc(s.id)} as ${st === "done" ? "todo" : "done"} and re-run spec_checks.py.">Copy step update prompt</button></div>
-    `, id);
+    `, id, id);
   }
 
   function renderStepCards() {
@@ -1453,7 +1494,7 @@ TEMPLATE = r"""<!DOCTYPE html>
           : `<div class="tip">${esc(s.behaviour)} is not in this spec any more — rebuild the plan</div>`}
       </div>
       <div class="acts"><button class="btn" data-copy="In ${esc(DATA.source)}, run spec_plan.py brief ${esc(s.id)} and implement that step.">Copy implementation prompt</button></div>
-    `, id);
+    `, id, id);
     $$("[data-beh]", insp).forEach(el => el.addEventListener("click", () => showBehaviour(el.dataset.beh)));
   }
 
@@ -1517,7 +1558,49 @@ TEMPLATE = r"""<!DOCTYPE html>
   bannerFor(rep.errors, "", `${rep.errors.length} lint error`);
   bannerFor(rep.warnings, "warn", `${rep.warnings.length} warning`);
 
-  setTab(hasGraph ? "graph" : "behaviours");
+  function followAnchor() {
+    let id;
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+    if (!id) { if (state.anchor) closeInspector(); return; }
+    if (DATA.behaviours.some(b => b.id === id)) { setTab('behaviours'); showBehaviour(id); }
+    else if (scenarioEntry(id)) { setTab('scenarios'); showScenario(id); }
+    else if (PLAN?.steps.some(s => s.id === id)) { setTab('plan'); showPlanStep(id); }
+    else if (IS_REF && DATA.steps.some(s => s.id === id)) { setTab('behaviours'); showStep(id); }
+  }
+  function reviewQueue() {
+    const box = $('#review'), list = $('div', box);
+    function add(text, open) {
+      const button = document.createElement('button');
+      button.className = 'btn'; button.textContent = text;
+      button.onclick = () => { box.open = false; open(); };
+      list.appendChild(button);
+    }
+    for (const b of DATA.behaviours) {
+      const reasons = [];
+      if (b.result !== 'pass') reasons.push(b.reason);
+      if (b.status !== 'implemented') reasons.push(b.status);
+      if (b.refs.some(r => r.ok === false)) reasons.push('broken reference');
+      if (reasons.length) add(`${b.id} · ${b.title} — ${reasons.join(' · ')}`, () => { setTab('behaviours'); showBehaviour(b.id); });
+    }
+    for (const t of DATA.machine?.transitions || []) {
+      if (!t.behaviours.length) add(`${t.id} · ${t.event} — no behaviour`, () => { setTab('graph'); showTransition(t); });
+    }
+    for (const s of DATA.flow?.steps || []) {
+      if (!s.behaviours.length) add(`${s.id} · ${s.name} — no behaviour`, () => { setTab('graph'); showState(s, [], []); });
+    }
+    for (const s of PLAN?.steps || []) {
+      if (s.status === 'blocked' || s.orphan) add(`${s.id} — ${s.orphan ? 'orphan' : 'blocked'}`, () => { setTab('plan'); showPlanStep(s.id); });
+    }
+    for (const s of DATA.steps || []) {
+      if (s.bucket === 'fail' || s.status === 'blocked') add(`${s.id} — ${s.title}`, () => { setTab('behaviours'); showStep(s.id); });
+    }
+    box.hidden = !list.childElementCount;
+    $('summary', box).textContent = `Needs review (${list.childElementCount})`;
+  }
+  reviewQueue();
+  setTab(hasGraph ? 'graph' : 'behaviours');
+  followAnchor();
+  window.addEventListener('hashchange', followAnchor);
 })();
 </script>
 </body>

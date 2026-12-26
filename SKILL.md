@@ -145,12 +145,12 @@ the normal case; anything after the command is forwarded to the underlying scrip
 | command | does |
 |---|---|
 | `specg new <capability> [--tier …]` | scaffold from `templates/spec.spec.yaml`; `micro`/`standard` drop the lifecycle block |
-| `specg status [spec]` | one screen: lint, behaviours by status, plan progress, last evidence, last snapshot |
+| `specg status [spec \| --all] [--json]` | lint, approval, progress, evidence and history for one spec or the whole repository |
 | `specg lint [spec] [--json]` | schema, wiring, refs, git state, declared coverage gaps and advisory consistency checks |
 | `specg review [spec] [--base file] [--json]` | read-only approval fingerprint and impact since the last snapshot or chosen base; deltas preview the fold into sibling `spec.yaml` |
-| `specg render [spec]` | writes `graph.html` and prints its `file:///` URI; a red lint still renders, with the banner |
-| `specg view [spec] [--tab graph\|behaviours\|scenarios\|trace\|plan\|checks]` | the same payload as a terminal listing — a convenience, never the review gate |
-| `specg verify [spec]` | runs `repo.commands.test`, parses JUnit, marks the graph |
+| `specg render [spec] [--json]` | writes HTML; JSON reports the URI, counts, lint and diff. Invalid specs still render with a banner |
+| `specg view [spec] [--tab graph\|behaviours\|scenarios\|trace\|plan\|checks]` | terminal listing, or `--json` for the full review payload; never the approval gate |
+| `specg verify [spec] [--json] [--no-render]` | runs `repo.commands.test`, parses JUnit and refreshes the graph by default |
 | `specg link [--check\|--apply --yes]` | suggest, apply and check the `tests:` links |
 | `specg test --only BEH-003` | failing skeleton for one behaviour |
 | `specg checks [spec]` | run a `kind: refactor` plan's checks |
@@ -220,7 +220,8 @@ must pass first — a version worth keeping is a version that lints (`--force` k
 
 - `specg list` — every snapshot, oldest first, with its note.
 - `specg show <id> [--meta]` — one snapshot.
-- `specg restore <id>` — snapshot the current file first, then write this one back; nothing is lost.
+- `specg restore <id> --preview [--json]` — inspect the changes, dependents and passing evidence that would be invalidated. No writes.
+- `specg restore <id>` — snapshot the current file first, then write this one back. Re-render and verify the restored version.
 - `specg diff [from] [to]` — semantic: version, status, behaviours added or removed, and the fields
   that changed inside a behaviour. `--text` for the raw unified diff. Exits 1 when they differ, so
   it doubles as a check.
@@ -239,7 +240,8 @@ Re-render before opening a named graph. Share the URI, not a prose copy of the s
 - **Trace** — behaviours → tests → cited files, with orphans highlighted.
 - **Table** — a plain reading view for review.
 - **Plan / Steps / Checks** — for `kind: refactor`: steps as a dependency graph, each step card with its check, and the last check run. A behaviour spec with a `plan.json` next to it gets a **Steps** tab instead: one card per implementation step, status-coloured, linking to the behaviour it closes; a stale plan is flagged, an orphan step stays visible.
-- **Inspector** — open a card for the full text, linked test results and copyable paths or prompts.
+- **Needs review** — jump to unresolved behaviours, dead refs, unowned graph elements or blocked steps.
+- **Inspector** — see evidence reasons and changed fields (`--diff`). Behaviour, scenario and step selections persist across tabs; **Copy link** includes the entity id in the file URI.
 
 **Read status carefully.** Teal means implemented without verification; green requires passing evidence. `approved` appears as untested, `proposed` has its own colour, and a failing test or check stays red even on a closed step.
 

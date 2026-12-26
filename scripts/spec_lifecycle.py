@@ -73,6 +73,14 @@ def current_results(data: dict, results: dict | None) -> dict:
             "generated": results["generated"] if current else None}
 
 
+def evidence_summary(results: dict) -> dict:
+    rows = results.get('behaviours', {}).values()
+    counts = {key: sum(row.get('status') == key for row in rows)
+              for key in ('pass', 'fail', 'missing', 'untested')}
+    return {**counts, 'generated': results.get('generated'), 'stale': bool(results.get('stale')),
+            'suite_exit': results.get('exit_code'), 'failed_tests': (results.get('totals') or {}).get('failed')}
+
+
 def reconcile(data: dict, steps: list[dict], results: dict) -> None:
     """Reopen invalid completions and their dependents in the caller's working copy."""
     by_id = {str(b.get("id")): b for b in data.get("behaviours") or [] if isinstance(b, dict)}

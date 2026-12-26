@@ -275,6 +275,8 @@ def main() -> int:
     parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.json and args.apply:
+        parser.error('--json is for inspecting links; use --apply separately to preview or write a diff')
     if args.top < 1 or not 0 <= args.threshold <= 1:
         parser.error('--top must be positive and --threshold must be between 0 and 1')
 

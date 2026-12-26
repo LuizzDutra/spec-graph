@@ -848,6 +848,18 @@ def _ref_status(root: Path | None, ref: dict, check_refs: bool) -> dict:
     return out
 
 
+def evidence_reason(row: dict, stale: bool) -> str:
+    if not row:
+        return 'Evidence is stale. Run specg verify.' if stale else 'No verification run recorded.'
+    if row.get('status') == 'pass':
+        return 'All matched tests passed.'
+    if row.get('status') == 'untested':
+        return 'No linked test or matching name token.'
+    failed = [t['name'] for t in row.get('tests', []) if not t.get('ok') and not t.get('skipped')]
+    groups = [('Failed', failed), ('Skipped', row.get('skipped')), ('Missing', row.get('missing'))]
+    return '; '.join(f"{title}: {', '.join(ids)}" for title, ids in groups if ids) or 'Incomplete evidence.'
+
+
 def _result_for(beh: dict, results: dict | None) -> tuple[str, list]:
     """Return (status, tests detail) for one behaviour."""
     if not results:
@@ -963,6 +975,7 @@ def build_payload(
     out_behaviours = []
     for beh in behaviours:
         status, tests_detail = _result_for(beh, results)
+        row = results.get('behaviours', {}).get(str(beh['id']), {})
         out_behaviours.append(
             {
                 "id": str(beh["id"]),
@@ -985,6 +998,9 @@ def build_payload(
                 "tests": [str(t) for t in _as_list(beh.get("tests"))],
                 "result": status,
                 "results": tests_detail,
+                'reason': evidence_reason(row, bool(results.get('stale'))),
+                'missing': row.get('missing', []),
+                'skipped': row.get('skipped', []),
             }
         )
 

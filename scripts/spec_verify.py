@@ -115,7 +115,8 @@ def evidence(behaviour: dict, cases: list[dict], allow_name_tokens: bool) -> dic
             missing.discard(node)
         if unique:
             missing.discard(name)
-        hits.append({'name': node or full_id(case), 'ok': case['ok'],
+        hits.append({'name': node or full_id(case), 'links': [t for t in (node, name if unique else None) if t],
+                     'ok': case['ok'],
                      'skipped': case['skipped'], 'time': case['time']})
         case['mapped'] = True
 
@@ -136,7 +137,9 @@ def main() -> int:
     parser.add_argument("--junit", help="JUnit XML path (default: repo.commands.junit or reports/junit.xml)")
     parser.add_argument("--no-run", action="store_true", help="do not execute tests; only parse existing JUnit XML")
     parser.add_argument("--out", help="results.json path (default: <spec dir>/results.json)")
-    parser.add_argument("--render", action="store_true", help="re-render graph.html with the results")
+    rendering = parser.add_mutually_exclusive_group()
+    rendering.add_argument('--render', action='store_true', help='re-render graph.html with the results')
+    rendering.add_argument('--no-render', action='store_true', help='write evidence without redrawing the graph')
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     out = Path(args.out) if args.out else artifact(Path(args.spec).resolve(), 'results.json')
@@ -151,7 +154,7 @@ def main() -> int:
         sys.argv = ["spec_render.py", args.spec, "--results", str(out), "--quiet"]
         if args.repo:
             sys.argv.extend(["--repo", args.repo])
-        if render_main() == 0:
+        if render_main() == 0 and not args.json:
             print(f"  graph   → {artifact(Path(args.spec).resolve(), 'graph.html')}")
     return code
 
@@ -183,7 +186,7 @@ def verify(args, out: Path) -> int:
             return 2
         if junit_path.exists():
             junit_path.unlink()
-        print(f"$ {test_cmd}")
+        print(f"$ {test_cmd}", file=sys.stderr if args.json else sys.stdout)
         exit_code, output = run_command(str(test_cmd), spec.root)
         if exit_code not in (0, 1):
             print(output[-3000:], file=sys.stderr)

@@ -248,7 +248,9 @@ is committed.
 
 A failed verification attempt invalidates prior evidence at its output path. Old results without fingerprints cannot close steps. After upgrading, run `specg verify` and rebuild legacy plans with `specg plan`; review any reopened work.
 
-`history/<YYYY-MM-DD>-v<N>/` holds `spec.yaml` byte for byte plus `meta.json`:
+### Snapshot metadata and restore previews
+
+`history/<YYYY-MM-DD>-v<N>/` holds `spec.yaml` byte for byte plus `meta.json`. Behaviour snapshots include the approval state and a compact evidence summary at archive time. Older records without those fields remain readable. Historical summaries do not replace current test results.
 
 ```json
 {
@@ -259,11 +261,15 @@ A failed verification attempt invalidates prior evidence at its output path. Old
   "behaviours": 4,
   "implemented": 4,
   "scenarios": 6,
+  "approval": "current",
+  "evidence": {"pass": 4, "fail": 0, "missing": 0, "untested": 0, "stale": false, "generated": "2026-11-30T18:00:00-03:00", "suite_exit": 0, "failed_tests": 0},
   "note": "as built",
   "sha256": "…",
   "source": "/abs/path/.specs/order-lifecycle/spec.yaml"
 }
 ```
+
+`specg archive --json` returns the new metadata. `specg restore <id> --preview --json` compares current → target, including `impact` and the ids of previously passing behaviours that would lose evidence (`invalidated`). It does not create a backup or write YAML. Preview exits 0 for a successful comparison even when the files differ; `diff` exits 1 for differences.
 
 The snapshot is a copy, not a reference: `specg restore` writes it back after snapshotting the
 current file first, and `specg diff` compares two of them semantically — version, status, behaviours

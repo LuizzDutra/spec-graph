@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from spec_lifecycle import artifact  # noqa: E402
+from spec_lifecycle import artifact, read_results  # noqa: E402
 from spec_model import SpecError, build_payload, load_spec, validate  # noqa: E402
 
 #: Worst first, matching the order the HTML groups the behaviour cards in.
@@ -419,6 +419,7 @@ def main() -> int:
     parser.add_argument("--width", type=int, default=0, help="columns (default: the terminal's width)")
     parser.add_argument("--color", default="auto", choices=["auto", "always", "never"])
     parser.add_argument("--no-refs", action="store_true", help="skip file/symbol existence checks")
+    parser.add_argument('--json', action='store_true', help='print the full review payload instead of a terminal tab')
     args = parser.parse_args()
 
     try:
@@ -427,16 +428,15 @@ def main() -> int:
         print(f"✗ {exc}", file=sys.stderr)
         return 2
 
-    results = None
-    results_path = Path(args.results) if args.results else artifact(spec.path, 'results.json')
-    if results_path and results_path.is_file():
-        try:
-            results = json.loads(results_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            print(f"! ignoring unreadable {results_path.name}: {exc}", file=sys.stderr)
+    name = 'checks.json' if spec.data.get('kind') == 'refactor' else 'results.json'
+    results_path = Path(args.results) if args.results else artifact(spec.path, name)
+    results = read_results(results_path)
 
     report = validate(spec.data, spec.root, check_refs=not args.no_refs)
     payload = build_payload(spec, report, results=results, check_refs=not args.no_refs)
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0 if report.ok else 1
     width = args.width or shutil.get_terminal_size((100, 24)).columns
     view = View(payload, width, choose_colour(args.color))
     print("\n".join(view.render(args.tab)))

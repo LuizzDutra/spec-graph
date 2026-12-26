@@ -33,7 +33,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from spec_review import impact  # noqa: E402
+from spec_review import approval_summary, impact  # noqa: E402
+from spec_lifecycle import artifact, current_results, evidence_summary, read_results  # noqa: E402
 from spec_model import SpecError, _as_list, load_spec, parse_yaml, validate  # noqa: E402
 
 HISTORY = "history"
@@ -56,7 +57,7 @@ def snapshots(spec_path: Path) -> list[tuple[Path, dict]]:
                 out.append((entry, json.loads(meta.read_text(encoding="utf-8"))))
             except (OSError, json.JSONDecodeError):
                 continue
-    return out
+    return sorted(out, key=lambda item: (str(item[1].get('taken', '')), item[0].stat().st_mtime_ns))
 
 
 def find_snapshot(spec_path: Path, ident: str) -> Path:
@@ -76,6 +77,11 @@ def take_snapshot(spec_path: Path, note: str, force: bool = False) -> tuple[Path
     data = spec.data
     version = data.get("version")
     behaviours = [b for b in _as_list(data.get("behaviours")) if isinstance(b, dict) and b.get("id")]
+    summary = {}
+    if data.get('kind', 'behaviour') == 'behaviour':
+        summary.update(approval_summary(spec))
+        results = current_results(data, read_results(artifact(spec_path, 'results.json')))
+        summary['evidence'] = evidence_summary(results)
     base = f"{datetime.now().strftime('%Y-%m-%d')}-v{version}"
     target = history_dir(spec_path) / base
     suffix = 2
@@ -86,7 +92,7 @@ def take_snapshot(spec_path: Path, note: str, force: bool = False) -> tuple[Path
     shutil.copyfile(spec_path, target / "spec.yaml")
     meta = {
         "id": target.name,
-        "taken": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "taken": datetime.now().astimezone().isoformat(timespec="microseconds"),
         "version": version,
         "status": data.get("status"),
         "behaviours": len(behaviours),
@@ -95,6 +101,7 @@ def take_snapshot(spec_path: Path, note: str, force: bool = False) -> tuple[Path
         "note": note,
         "sha256": hashlib.sha256((target / "spec.yaml").read_bytes()).hexdigest(),
         "source": str(spec_path),
+        **summary,
     }
     (target / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return target, ""
@@ -165,6 +172,11 @@ def semantic_diff(old: dict, new: dict) -> tuple[list[str], int]:
     return lines, changed
 
 
+def passing_ids(data: dict, results: dict) -> set[str]:
+    rows = current_results(data, results).get('behaviours', {})
+    return {bid for bid, row in rows.items() if row.get('status') == 'pass'}
+
+
 def _read(entry: Path | None, spec_path: Path) -> tuple[str, dict]:
     path = (entry / "spec.yaml") if entry else spec_path
     text = path.read_text(encoding="utf-8")
@@ -179,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     p_arc.add_argument("spec")
     p_arc.add_argument("--note", default="", help="why this version is worth keeping")
     p_arc.add_argument("--force", action="store_true", help="snapshot even when lint fails")
+    p_arc.add_argument('--json', action='store_true', help='print snapshot metadata')
 
     p_list = sub.add_parser("list", help="every snapshot, oldest first")
     p_list.add_argument("spec")
@@ -192,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
     p_res = sub.add_parser("restore", help="write a snapshot back over the spec")
     p_res.add_argument("spec")
     p_res.add_argument("id")
+    p_res.add_argument('--preview', action='store_true', help='compare without writing a snapshot or changing the spec')
+    p_res.add_argument('--json', action='store_true', help='machine-readable preview (requires --preview)')
 
     p_diff = sub.add_parser("diff", help="semantic change between two versions")
     p_diff.add_argument("spec")
@@ -201,6 +216,10 @@ def main(argv: list[str] | None = None) -> int:
     p_diff.add_argument("--json", action="store_true")
 
     args = parser.parse_args(argv)
+    if args.command == 'restore' and args.json and not args.preview:
+        parser.error('use restore <id> --preview --json for a read-only comparison')
+    if args.command == 'diff' and args.json and args.text:
+        parser.error('--json and --text are mutually exclusive')
     spec_path = Path(args.spec).resolve()
 
     try:
@@ -210,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(problem, file=sys.stderr)
                 return 1
             meta = json.loads((entry / "meta.json").read_text(encoding="utf-8"))
+            if args.json:
+                print(json.dumps(meta, indent=2, ensure_ascii=False))
+                return 0
             try:
                 label = entry.relative_to(Path.cwd())
             except ValueError:
@@ -242,7 +264,26 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "restore":
             entry = find_snapshot(spec_path, args.id)
             text = (entry / "spec.yaml").read_text(encoding="utf-8")
-            if text == spec_path.read_text(encoding="utf-8"):
+            current = spec_path.read_text(encoding='utf-8')
+            if args.preview:
+                before, after = parse_yaml(current), parse_yaml(text)
+                lines, changed = semantic_diff(before, after)
+                details = impact(before, after)
+                results = read_results(artifact(spec_path, 'results.json'))
+                lost = sorted(passing_ids(before, results) - passing_ids(after, results))
+                if args.json:
+                    print(json.dumps({'snapshot': entry.name, 'changed': changed, 'impact': details,
+                                      'invalidated': lost, 'lines': lines}, ensure_ascii=False, indent=2))
+                else:
+                    print(f'Preview: current → {entry.name} (no files changed)')
+                    print('\n'.join(lines) or '  (identical)')
+                    if lost:
+                        print('  passing evidence lost: ' + ', '.join(lost))
+                    for key in ('dependents', 'tests', 'refs'):
+                        if details[key]:
+                            print(f"  {key}: {', '.join(details[key])}")
+                return 0
+            if text == current:
                 print(f"{entry.name} is identical to the current spec; nothing to restore")
                 return 0
             backup, problem = take_snapshot(spec_path, f"before restoring {entry.name}", force=True)

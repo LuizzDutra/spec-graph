@@ -157,6 +157,15 @@ def approval_problem(spec) -> str:
     return ''
 
 
+def approval_summary(spec) -> dict:
+    state = approval_state(spec.data)
+    if state == 'current' and spec.data.get('delta_of'):
+        problem = approval_problem(spec)
+        if problem:
+            return {'approval': 'blocked', 'approval_problem': problem}
+    return {'approval': state}
+
+
 def review(path: Path, argv: list[str], latest: Path | None) -> int:
     parser = argparse.ArgumentParser(prog='specg review')
     parser.add_argument('--base', type=Path, help='compare to this spec instead of the latest snapshot')

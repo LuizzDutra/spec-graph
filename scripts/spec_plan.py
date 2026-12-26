@@ -295,6 +295,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "next":
             ready = runnable(plan)
+            if args.json:
+                print(json.dumps(ready, indent=2, ensure_ascii=False))
+                return 0 if ready else 1
             if not ready:
                 pending = [s for s in plan["steps"] if s.get("status") != "done"]
                 if pending:
@@ -302,9 +305,6 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print("plan complete — every step is done")
                 return 1
-            if args.json:
-                print(json.dumps(ready, indent=2, ensure_ascii=False))
-                return 0
             for step in ready:
                 reason = f" — reopened: {step['reopened']}" if step.get('reopened') else ''
                 print(f"{step['id']:5} {step['behaviour']}  {step['title']}{reason}")

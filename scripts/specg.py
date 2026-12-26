@@ -2,7 +2,7 @@
 """One entry point for every spec-graph script.
 
     specg new order-lifecycle            scaffold .specs/order-lifecycle/spec.yaml
-    specg status [spec]                  one screen: lint, behaviours, plan, history, evidence
+    specg status [spec | --all] [--json] lint, behaviours, plan, history, evidence
     specg review [spec] [--base file]    approval fingerprint, impact and read-only delta preview
     specg lint [spec]                    schema, ids, wiring, file refs
     specg render [spec]                  draw graph.html (prints the file URI)
@@ -18,7 +18,7 @@
     specg archive [spec] --note "..."    dated copy under .specs/<cap>/history/
     specg list|history [spec]            every snapshot, oldest first
     specg show [spec] <id> [--meta]      one snapshot
-    specg restore [spec] <id>            back to a snapshot (the current file is kept)
+    specg restore [spec] <id> [--preview] inspect impact first or restore with a backup
     specg diff [spec] [from] [to]        what changed between versions
 
 `[spec]` is optional when exactly one spec lives under `.specs/`: the file is
@@ -51,7 +51,7 @@ import spec_review  # noqa: E402
 import spec_tests  # noqa: E402
 import spec_text  # noqa: E402
 import spec_verify  # noqa: E402
-from spec_lifecycle import artifact, current_results, read_results, reconcile, stale_plan  # noqa: E402
+from spec_lifecycle import artifact, current_results, evidence_summary, read_results, reconcile, stale_plan  # noqa: E402
 from spec_model import SpecError, _as_list, git_state, load_spec, validate  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -64,7 +64,7 @@ COMMANDS = (
 SPEC_SUFFIXES = (".yaml", ".yml")
 
 
-def discover() -> Path:
+def spec_paths() -> list[Path]:
     root = Path.cwd()
     found: list[Path] = []
     for base in (root / ".specs",):
@@ -74,6 +74,12 @@ def discover() -> Path:
             for path in sorted(base.glob(pattern)):
                 if "history" not in path.parts:
                     found.append(path)
+    return sorted(found)
+
+
+def discover() -> Path:
+    root = Path.cwd()
+    found = spec_paths()
     if len(found) == 1:
         return found[0]
     if not found:
@@ -131,10 +137,35 @@ def scaffold(rest: list[str]) -> int:
 
 
 def status(rest: list[str]) -> int:
-    spec_path, rest = take_spec(rest)
-    if rest:
-        print(f"✗ status takes no extra arguments: {rest}", file=sys.stderr)
-        return 2
+    parser = argparse.ArgumentParser(prog='specg status')
+    parser.add_argument('spec', nargs='?', type=Path)
+    parser.add_argument('--all', action='store_true')
+    parser.add_argument('--json', action='store_true')
+    args = parser.parse_args(rest)
+    if args.all and args.spec:
+        parser.error('choose one spec or --all')
+    paths = spec_paths() if args.all else [args.spec or discover()]
+    records, code = [], 0
+    for path in paths:
+        try:
+            record = status_record(path)
+            if not record['lint']['ok']:
+                code = max(code, 1)
+        except (SpecError, OSError, ValueError) as exc:
+            record = {'path': str(path), 'error': str(exc)}
+            code = 2
+        records.append(record)
+    if args.json:
+        print(json.dumps(records if args.all else records[0], ensure_ascii=False, indent=2))
+    else:
+        for record in records:
+            print_status(record)
+        if not records:
+            print('no specs found — run specg new <capability>')
+    return code
+
+
+def status_record(spec_path: Path) -> dict:
     spec = load_spec(spec_path)
     report = validate(spec.data, spec.root)
     git = git_state(spec.path, spec.root)
@@ -144,61 +175,74 @@ def status(rest: list[str]) -> int:
     for beh in behaviours:
         buckets[beh.get("status") or "draft"] = buckets.get(beh.get("status") or "draft", 0) + 1
 
+    rows = spec_archive.snapshots(spec.path)
+    record = {key: data.get(key) for key in ('spec', 'title', 'status', 'version')}
+    record.update(path=str(spec.path), git=git, lint=report.as_dict(), behaviours=buckets,
+                  history={'count': len(rows), 'last': rows[-1][1] if rows else None})
+    if data.get('kind') == 'refactor':
+        record['checks'] = read_results(spec.path.parent / 'checks.json').get('totals')
+        return record
+    record.update(spec_review.approval_summary(spec))
+    results = current_results(data, read_results(artifact(spec.path, 'results.json')))
+    record['evidence'] = evidence_summary(results)
+    plan = spec_plan.load_plan(spec.path)
+    if plan.get('steps'):
+        stale = stale_plan(data, plan)
+        reconcile(data, plan['steps'], results)
+        record['plan'] = {'stale': stale, 'steps': plan['steps'],
+                          'runnable': [] if stale else [s['id'] for s in spec_plan.runnable(plan)]}
+    return record
+
+
+def print_status(data: dict) -> None:
+    if 'error' in data:
+        print(f"{data['path']}: {data['error']}")
+        return
+    git, report, buckets = data['git'], data['lint'], data['behaviours']
     print(f"{data.get('spec')}  v{data.get('version')}  [{data.get('status')}]  {data.get('title') or ''}")
     state = "tracked" if git.get("tracked") else ("ignored" if git.get("ignored") else "untracked")
-    print(f"  spec      {spec.path}  ({state}{'' if git.get('repo') else ', not a git repo'})")
-    print(f"  lint      {'PASS' if report.ok else 'FAIL'}  {len(report.errors)} error(s), {len(report.warnings)} warning(s)")
-    for error in report.errors[:5]:
+    print(f"  spec      {data['path']}  ({state}{'' if git.get('repo') else ', not a git repo'})")
+    print(f"  lint      {'PASS' if report['ok'] else 'FAIL'}  {len(report['errors'])} error(s), {len(report['warnings'])} warning(s)")
+    for error in report['errors'][:5]:
         print(f"            ✗ {error['message']}")
-    if behaviours:
-        print("  behaviours " + " · ".join(f"{count} {name}" for name, count in sorted(buckets.items())))
+    if 'checks' in data:
+        stats = report['stats']
+        print(f"  steps     {stats.get('done', 0)}/{stats.get('steps', 0)} done")
+        print('  checks   ', data['checks'] or 'none — run specg checks')
     else:
-        steps = [s for s in _as_list(data.get("steps")) if isinstance(s, dict)]
-        done = sum(1 for s in steps if s.get("status") == "done")
-        print(f"  steps     {done}/{len(steps)} done")
-
-    if data.get('kind', 'behaviour') == 'behaviour':
-        approval = spec_review.approval_state(data)
-        if approval == 'current' and data.get('delta_of'):
-            problem = spec_review.approval_problem(spec)
-            if problem:
-                approval = 'blocked: ' + problem
-        print(f"  approval  {approval}")
-    results_path = artifact(spec.path, 'results.json')
-    results = current_results(data, read_results(results_path))
-    plan = spec_plan.load_plan(spec.path)
-    if plan.get('steps') and stale_plan(data, plan):
+        print('  behaviours ' + ' · '.join(f'{n} {k}' for k, n in sorted(buckets.items())))
+        print('  approval ', data['approval'], data.get('approval_problem', ''))
+    plan = data.get('plan', {})
+    if plan.get('stale'):
         print('  plan      stale — run specg plan')
     elif plan.get("steps"):
-        reconcile(data, plan['steps'], results)
         for step in plan['steps']:
             if step.get('reopened'):
                 print(f"  {step['id']} reopened: {step['reopened']}")
             if step.get('force_reason'):
                 print(f"  {step['id']} exception: {step['force_reason']}")
         done = sum(1 for s in plan["steps"] if s.get("status") == "done")
-        ready = [s["id"] for s in spec_plan.runnable(plan)]
+        ready = plan['runnable']
         print(f"  plan      {done}/{len(plan['steps'])} done"
               + (f" · runnable {', '.join(ready)}" if ready else " · nothing runnable"))
 
-    if results.get('stale'):
-        print('  evidence  stale or incomplete — run specg verify')
-    if results.get('generated'):
-        table = results['behaviours']
-        counts = [f"{sum(row.get('status') == key for row in table.values())} {key}"
-                  for key in ('pass', 'fail', 'missing', 'untested')]
-        print(f"  evidence  {results['generated']}  {' · '.join(counts)}")
-    else:
-        print("  evidence  none — run: specg verify")
-
-    rows = spec_archive.snapshots(spec.path)
-    if rows:
-        last = rows[-1][1]
-        note = f" · {last['note']}" if last.get("note") else ""
-        print(f"  history   {len(rows)} snapshot(s), last {rows[-1][0].name}{note}")
+    evidence = data.get('evidence')
+    if evidence:
+        if evidence['stale']:
+            print('  evidence  stale or incomplete — run specg verify')
+        if evidence['generated']:
+            counts = ' · '.join(f'{evidence[k]} {k}' for k in ('pass', 'fail', 'missing', 'untested'))
+            print(f"  evidence  {evidence['generated']}  {counts}")
+            if evidence['suite_exit'] or evidence['failed_tests']:
+                print('  suite     failed — inspect the test report')
+        elif not evidence['stale']:
+            print('  evidence  none — run specg verify')
+    last = data['history']['last']
+    if last:
+        note = f" · {last['note']}" if last.get('note') else ''
+        print(f"  history   {data['history']['count']} snapshot(s), last {last.get('id', '?')}{note}")
     else:
         print("  history   none — run: specg archive --note '...'")
-    return 0 if report.ok else 1
 
 
 def main() -> int:
@@ -232,6 +276,8 @@ def main() -> int:
         if args.command == "lint":
             return call(spec_lint, [str(spec_path)] + rest)
         if args.command == "render":
+            if '--json' in rest:
+                return call(spec_render, [str(spec_path)] + rest)
             lint_rc = call(spec_lint, [str(spec_path)] + [f for f in rest if f == "--no-refs"])
             rc = call(spec_render, [str(spec_path)] + rest)
             if lint_rc:
@@ -260,6 +306,6 @@ def main() -> int:
 if __name__ == "__main__":
     if sys.platform == 'win32' and not os.environ.get('PYTHONIOENCODING'):
         for stream in (sys.stdout, sys.stderr):
-            if stream and not stream.isatty():
+            if stream and stream.encoding.lower() != 'utf-8':
                 stream.reconfigure(encoding='utf-8')
     sys.exit(main())

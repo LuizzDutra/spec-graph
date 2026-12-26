@@ -74,7 +74,8 @@ def main() -> int:
             "output": tail[-4000:],
         }
         mark = "✓" if code == expect else "✗"
-        print(f"{mark} {cid}  exit {code} (expected {expect})  {duration}s  {chk.get('title') or run}")
+        if not args.json:
+            print(f"{mark} {cid}  exit {code} (expected {expect})  {duration}s  {chk.get('title') or run}")
 
     payload = {
         "generated": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
@@ -88,7 +89,9 @@ def main() -> int:
 
     out = Path(args.out) if args.out else spec.path.parent / "checks.json"
     out.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    if not args.json:
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
         print(f"\n  results → {out}")
 
     if args.render:
@@ -96,7 +99,8 @@ def main() -> int:
 
         sys.argv = ["spec_render.py", str(spec.path), "--results", str(out), "--quiet"]
         render_main()
-        print(f"  plan    → {spec.path.parent / 'graph.html'}")
+        if not args.json:
+            print(f"  plan    → {spec.path.parent / 'graph.html'}")
 
     return 1 if payload["totals"]["failed"] else 0
 

@@ -108,6 +108,20 @@ Use `specg status` to check for stale plans or evidence. Rebuild a stale plan wi
 
 Under `BEH-001`, replace `tests: []` with the actual test ID, for example `tests: ["tests/test_orders.py::test_cancel_pending_order"]`. Review the configured command before running it. If CI already produced a report, use `specg verify --no-run --junit reports/junit.xml` instead.
 
+## Reviewing and resuming work
+
+Open **Needs review** in the graph to jump to missing evidence, failures, broken references, uncovered transitions or blocked work. The inspector explains each behaviour’s evidence and shows before/after fields when you render with `--diff`. Select **Copy link** to return directly to a behaviour, scenario or step. These are local file links; a teammate needs access to the same HTML path.
+
+```sh
+specg status --all --json               # one record per spec or delta; no test runs
+specg view --json                       # inspect the graph payload in a script
+specg archive --note "as built" --json  # record the decision and evidence summary
+specg list                              # find the snapshot id
+specg restore <id> --preview            # see impact without changing any files
+```
+
+When more than one spec exists, pass its path after the command, e.g. `specg restore .specs/orders/spec.yaml <id> --preview`. A real restore backs up the current YAML first. Review the restored contract and run verification again before relying on the graph.
+
 ## What belongs in Git?
 
 Commit `.specs/<capability>/spec.yaml` and the `history/` snapshots created by `specg archive --note "as built"`. Edit the YAML, never the generated HTML. Add these patterns to your project's `.gitignore`:
