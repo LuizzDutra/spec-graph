@@ -8,37 +8,9 @@ metadata:
 
 # spec-graph
 
-A behaviour spec is a **validated YAML file**; the graph is a **projection of that file**, never a drawing made from chat prose. The same file gives you review, test skeletons and pass/fail evidence.
+**`spec.yaml` is the source of truth.** Generate the graph, test skeletons and evidence mapping from that file, never from chat prose.
 
-```
-propose ──▶ render ──▶ human review ──▶ implement (TDD, one behaviour)
-   ▲            │                          │
-   └── amend ───┴──── verify ──────────────┘
-```
-
-**Core principle:** if it is not in the YAML, it is not in the graph, and it is not in the spec.
-
-## Quick start
-
-Set `SKILL` to the absolute directory containing this `SKILL.md`. Run commands from the target repository. `specg` is the entry point: it discovers the one spec under `.specs/`, so the common case needs no path argument.
-
-```
-python $SKILL/scripts/specg.py new order-lifecycle   # scaffold .specs/<capability>/spec.yaml
-python $SKILL/scripts/specg.py lint                  # schema, ids, wiring, refs, git state
-python $SKILL/scripts/specg.py render                # writes graph.html and prints its file URI
-```
-
-Then stop for approval. After it, the implementation loop and the record:
-
-```
-python $SKILL/scripts/specg.py plan                  # one ordered step per behaviour
-python $SKILL/scripts/specg.py next --brief           # the brief each subagent gets
-python $SKILL/scripts/specg.py done S-1               # refused unless a linked test passed
-python $SKILL/scripts/specg.py verify                 # tests → per-behaviour pass/fail
-python $SKILL/scripts/specg.py archive --note "as built"
-```
-
-Put the `file:///` URI printed by `specg render` on its own line in your reply. Preserve the exact path and URL encoding.
+Draft → lint → render → **stop for human review** → implement and verify one behaviour at a time → archive.
 
 ## When to use
 
@@ -75,72 +47,50 @@ One row per mode; the exact wording, the ASSUMPTIONS/OPEN QUESTIONS blocks and t
 
 The refactor mode is where plans go wrong in practice — read `references/refactor-playbook.md` before the second step of any plan bigger than a couple of files.
 
-**Amending an approved spec in place is not the `amend` mode** (that one is a delta spec for shipped
-behaviour). When the user answers open questions or corrects a spec that is already `approved`:
-apply each answer point-by-point (they often arrive as terse numbered replies — map every number to
-the question it answers instead of re-asking), bump the spec `version`, keep `status: approved`
-(never demote a spec because of its own amendment), re-lint, re-render, preview again, then
-summarise field by field what changed. Batch related edits into one version bump, not one per turn.
-Anchor each `patch` hunk on its behaviour id line: sibling behaviours share identical `tests:`
-entries, so a bare list line matches several places and one non-unique hunk aborts the whole
-multi-hunk patch — a big spec edit then round-trips more than it edits. When the amendment embeds a
-policy with irreversible data effects (conflict resolution, merge-vs-fail migration behavior), the
-user's pick is a prerequisite, not a parallel clarification: present the options first and dispatch
-only after the answer — the spec child writes the rule it was given, so a policy handed down as a
-steer mid-run means the version already drafted described the wrong rule.
+### If a spec already exists
 
-Corrections to a draft that is still `proposed` run the same etiquette with a lighter gate: when the
-request does not name the field it wants changed, ask what should be different (one clarify round,
-not a chain) before editing; apply every answer in one pass; bump the `version` once per correction
-pass even though the spec never left `proposed`; keep `status: proposed`; re-lint, re-render — and
-show the spec diff before touching any code. The draft is usually untracked at this stage, so
-`git diff` prints nothing: snapshot the current `spec.yaml` to a scratch file before the first edit
-and build the diff from it (`diff -u --label a/.specs/<cap>/spec.yaml --label b/.specs/<cap>/spec.yaml
-<scratch> <spec>`), then paste the diff in the reply instead of only naming the fields.
+Before editing, follow the matching procedure in `references/workflows.md`:
 
-When a correction changes *when* something is observable (persistent while a state holds → shown
-exactly once, or the reverse), the rule's EARS keyword changes with it (`WHILE` → `WHEN`), every
-sibling scenario of that behaviour is re-derived from the new semantics, and the mechanism (e.g. a
-message consumed by the first render that follows the triggering request) is pinned in a context
-note. Editing only the one scenario's `then` leaves the rule and its siblings describing the old
-behaviour, and the next lint will not catch the mismatch because each line still parses.
+- **Evaluate against a plan or decision document:** report gaps and stop. A verdict is not permission to edit.
+- **Correct a spec in place:** snapshot first, batch answers into one version bump, lint and preview again. Drafts stay `proposed`; approved clarifications stay `approved`. New or rewritten behaviour needing implementation reopens review: set the spec and affected behaviours to `proposed` and wait for fresh approval.
+- **Change shipped behaviour:** use `amend` (a separate delta), not an in-place correction.
 
-**Evaluating a spec against an external authority (a plan or decision doc) is a verdict, not an
-edit.** Run `lint` and `status` first — the error count is the measure of staleness, and bulk
-`ref path does not exist` failures mean the spec predates a restructure: count the paths before
-judging content, and re-derive every path from files opened this session. Then classify each
-behaviour into three piles — rule and scenarios still valid / valid rule but wrong mechanism or
-refs / missing from the spec — deliver the gap analysis with a severity tier per gap and a
-proposed version bump, and stop: the user chooses the amendment, an evaluation deliverable does
-not touch the spec. Behaviours the authority adds that have no code yet get refs only to existing
-files and symbols (refs to planned files fail lint); describe the planned module in the rule and
-update the refs after it lands. When the spec is git-ignored, say so in the verdict — "update the
-spec" then means a local edit only, and the authority document is what stays versioned. A greenlit
-rewrite is still one version bump, in one pass: swap the stale refs in bulk, then re-lint before
-judging content — the remaining lint errors now separate "paths moved" from "behaviour changed",
-and symbols that moved with their files surface in the same pass. When the rewrite replaces a
-mechanism, ref the port or the bare path instead of the concrete symbol the rewrite will delete:
-a ref to the doomed symbol rots the moment the rewrite lands, and the new symbol does not exist to
-point at yet — switch to it when it lands. Keep the resulting diff somewhere durable and hand its
-path to the reviewer (scratch prunes), and once the rewrite ships, add an execution note to the
-verdict document naming the new version and the diff path — a verdict that still reads "spec not
-altered" misleads whoever reads it next.
+## Hard rules
 
-Two amendments need more than that bump:
+- **Scope:** at most 15 behaviours per spec. Split larger capabilities. A refactor needs a command that proves its goal.
+- **Rules:** include `SHALL` in every `rule`. Split independent triggers into separate behaviours.
+- **Scenarios:** give each behaviour at least one. Each scenario has exactly one `when`; each `then` describes an observable output, stored state, message or status, not an internal call.
+- **Refs:** open every cited file in this session. Cite existing symbols (`Class.method`, test name) rather than line numbers. Use sibling specs for style, not paths.
+- **Tests:** use `link_style: explicit` by default. Put links in the YAML, not `BEH-NNN` in test names. Add no dependencies to the target repo.
+- **Approval:** never approve your own spec. A request to implement is not approval of an unseen draft.
 
-- **A substantive amendment — new or rewritten behaviours that still need implementing — reopens
-  the gate.** Demote the top-level `status` and the touched behaviours to `proposed` (untouched
-  implemented behaviours keep their status), re-lint, re-render, and stop for a fresh approval
-  before dispatching any implementation. An owner who must live with the changed behaviour expects
-  to re-approve it, not inherit it.
-- **When an approved change makes a sibling scenario's `then` false, fix that scenario in the same
-  version bump and disclose the edit by name.** A stale observable fails every later verify, and a
-  silent edit to an approved spec is self-approval.
+## Quick start
 
-If a step's implementation is delegated, the child flips only its step's behaviours to
-`implemented`; the top-level `version` and `status` are the parent's, and every brief says so — a
-plan whose closing step says "set the spec to implemented" produces a child that approves its own
-work.
+Set `SKILL` to the absolute directory containing this file. Run from the target repository. Below, `specg` means `python "$SKILL/scripts/specg.py"`. Pass a spec path when `.specs/` contains more than one spec.
+
+**Draft.** Inspect the repo and state assumptions first. For a new capability:
+
+```sh
+python "$SKILL/scripts/specg.py" new order-lifecycle
+# Fill in .specs/order-lifecycle/spec.yaml as proposed.
+python "$SKILL/scripts/specg.py" lint
+python "$SKILL/scripts/specg.py" render
+```
+
+Share the exact `file:///` URI on its own line, preserving URL encoding. Ask open questions and **stop**. Answers clarify the draft; only explicit approval starts implementation.
+
+**After approval.** Create the plan once. Repeat from `next` for each ready step, using the returned step id:
+
+```sh
+python "$SKILL/scripts/specg.py" plan
+python "$SKILL/scripts/specg.py" next --brief
+python "$SKILL/scripts/specg.py" start S-1
+# Link a failing test, implement minimally, then mark the behaviour implemented.
+python "$SKILL/scripts/specg.py" verify
+python "$SKILL/scripts/specg.py" done S-1
+```
+
+When all steps are closed and verification is green, run `specg archive --note "as built"`.
 
 ## Artifacts
 
@@ -242,10 +192,8 @@ when they are not.
 1. `specg plan` — refuses a spec that is not `approved` unless `--force`: planning implementation
    before approval is self-approval.
 2. `specg next --brief` → hand each brief to a child (or do it yourself), one behaviour at a time.
-3. `specg start S-2` before the work, `specg done S-2` after it. `done` is refused unless the
-   behaviour is `implemented`, has a linked test and `results.json` says `pass`; a child's report is
-   not evidence. `--force --why "…"` records the exception instead of pretending.
-4. `specg verify` runs the suite and repaints; closing steps keeps `plan.json` honest.
+3. `specg start S-2` before work. Follow the red-green cycle in `references/workflows.md`, then run `specg verify` to refresh `results.json` and the graph.
+4. `specg done S-2` only when the behaviour is `implemented` and its linked test evidence says `pass`. `--force --why "…"` records an exception, not evidence.
 5. `specg block S-2 --note "why"` when a step stops — the note lands in the plan, not only in chat.
 
 A child flips only its own behaviours and never the spec's `version` or `status`; every brief says
@@ -260,8 +208,7 @@ Closing a delegated implementation is the parent's last pass over the spec: afte
 lands, re-run `lint` and sweep the refs and count-bearing notes before reporting done — the
 implementation renames composition internals, swaps manifest and adapter paths, and every ref that
 named the old shape fails lint in bulk. Re-derive measured counts (tests collected, scenarios) from
-the final run instead of carrying the planning-phase number. The child never touches the spec, so
-no one else does this sweep.
+the final run instead of carrying the planning-phase number. The parent owns this final sweep.
 
 ### History
 
@@ -281,28 +228,9 @@ Snapshot at the milestones worth re-reading later: as built (verify green), befo
 changes approved behaviour, and before a restore. `history/` is committed — it is the record, not a
 generated artifact.
 
-**Working on the scripts.** They are stdlib-only on purpose (no PyYAML, no pytest import): exercise them with a bare interpreter — `python spec_lint.py --help` — not only with the repo's venv, or an accidental third-party import goes unnoticed. Never call `subprocess` directly to run a repo command: use `run_command()` from `spec_model.py`, which repairs the executable token on Windows (cmd.exe reads `.venv/Scripts/python.exe` as switches) and decodes child output as bytes. Read `references/renderer.md` before touching `graph.html`.
-
-**Editing the skill itself.** Work in its source repository. If a separate installation exists, compare it with the source before syncing and preserve unrelated changes.
-
-## Hard rules
-
-- **Every `rule` contains `SHALL`; a scenario has exactly one `when`; every `then` is observable from outside** (output, stored state, a message, a status — not "calls X"). A sentence that needs "and" for two triggers is two behaviours.
-- **Refs must exist and must have been opened in this session.** `spec_lint.py` checks path and symbol; cite `Class.method` or a test name, and prefer symbol over line number.
-- **Only `spec.yaml` and `history/` are committed.** Never stage `graph.html`, `results.json`, `plan.json` or `checks.json`; never `git add -f` a spec that git ignores.
-- **Never approve your own spec.** Draft → the human approves. No exceptions, including "the user seems busy".
-- **≤15 behaviours per spec.** More means two capabilities — split them.
-- **The graph is generated only from the YAML that linted.** An invalid spec still renders, with a red banner, so review can continue — that render is never evidence.
-- **Never hand-edit `graph.html`.** If a label is wrong, the YAML or the payload is wrong.
-- **A render is verified by measurement, not by vision** — and only when you changed the renderer (see the review surface).
-- **A refactor plan states a checkable goal.** If no command can tell you whether the refactor finished, it is a task list, not a plan.
-- **Link tests in the spec, not in their names.** The default `link_style: explicit` keeps `BEH-NNN` out of the repo; `spec_link.py --check` catches a renamed or deleted test.
-- **A step is done when its evidence is, not when a child says so.** `specg done` reads the behaviour status and `results.json`; `--force --why` records an exception, it does not create evidence.
-- **No new dependency in the repo for this** (no Cucumber, no pydantic). The scripts are stdlib-only by design.
-
 ## Review surface
 
-The HTML is self-contained (no CDN) and adapts to the frame.
+Re-render before opening a named graph. Share the URI, not a prose copy of the spec. A red lint banner allows discussion but is never evidence. Never hand-edit `graph.html` or reshape behaviour to fit the screen. Use pan, zoom and refit; skip screenshots, viewport comparisons and layout reports during review.
 
 - **Graph** — states as nodes, events as labelled edges; edge colour = worst attached behaviour, dashed = transition with no behaviour; a node click lists the **behaviours attached to it first**, then the transitions in and out; an edge click shows guard, effect, behaviours, refs. The status filter and the search box dim everything that does not match, so typing `BEH-010` points at the step that owns it.
 - **Behaviours** — invariants and context first, then behaviour cards grouped by status.
@@ -310,51 +238,51 @@ The HTML is self-contained (no CDN) and adapts to the frame.
 - **Trace** — behaviours → tests → cited files, with orphans highlighted.
 - **Table** — a plain reading view for review.
 - **Plan / Steps / Checks** — for `kind: refactor`: steps as a dependency graph, each step card with its check, and the last check run. A behaviour spec with a `plan.json` next to it gets a **Steps** tab instead: one card per implementation step, status-coloured, linking to the behaviour it closes; a stale plan is flagged, an orphan step stays visible.
-- **Inspector** — rule, scenarios, tests with pass/fail, buttons to copy paths or prompts for use in your editor or chat, and `showScenario`/`showMeta` panels behind every clamped card. Anything cut off in a card must be readable here.
+- **Inspector** — open a card for the full text, linked test results and copyable paths or prompts.
 
-**Colour is status, never decoration.** `implemented` is teal until `spec_verify.py` writes `results.json` and green after; `approved` paints as untested, `proposed` has its own colour, a failing linked test paints red, and a `done` step with a failing check stays red. Never read teal as done and never "fix" it by editing the palette. The rule itself lives once, in `spec_model.effective_bucket()`/`step_bucket()`; the payload carries the answer as `bucket` and both surfaces paint from that field, so a new surface reads a value instead of re-deriving a colour. The four buckets, the palette and the light/dark rule are in `references/renderer.md`.
+**Read status carefully.** Teal means implemented without verification; green requires passing evidence. `approved` appears as untested, `proposed` has its own colour, and a failing test or check stays red even on a closed step.
 
-**`specg view` is a text projection of the same payload, not a second renderer.** It reads `build_payload()` — never the YAML — so the tab order, buckets, counts and ref statuses cannot disagree with `graph.html`, and it is for looking at a spec while you are already in a terminal (`--tab trace`, `--width`, `NO_COLOR`). It does not replace the preview: approving a machine means seeing the graph, and a listing cannot be clicked or filtered. Print it when the user asks to see the spec in the terminal; share the graph URI for approval.
+For terminal review, use `specg view` (`--tab trace`, `--width`, `NO_COLOR`). It shows the same data but does not replace the interactive preview for approval.
 
-**The render is a view, not the deliverable.** The preview pans, zooms and refits, and the panel docks or scrolls; a column that clips at 960px or a flow with six layers is a viewing nuisance, never a spec defect. Do not add, merge, split or reorder behaviours and steps to make a picture fit, do not compare viewports, and do not volunteer layout findings — the YAML describes the system, the graph shows what the YAML says, and the reviewer's question is about the behaviour.
+## Red flags by stage
 
-**Measure only when you touched the renderer.** The page exposes `window.__probe()`: one call returns the fit (`bbox × k` against the stage width), the inspector's rect and `position`, whether a click actually opened a panel, any node off screen, the bucket counts and the computed colours. That is for editing `spec_render.py` and for click paths — a spec turn does not run it. Either way, no screenshot and no vision pass on a render you just generated: the numbers are for whoever wrote the renderer, the YAML is what the reviewer reads. Vision belongs to images the repo produces as output, never to `graph.html`. A click still needs **real pointer input** (`Input.dispatchMouseEvent`): a `dispatchEvent(new MouseEvent('click'))` probe never goes through the `setPointerCapture` the pan gesture installs, so it can pass while a real click does nothing.
+### Drafting
 
-**Show it, don't dump it.** One `file:///` graph URI on its own line, no prose copy of the spec. When the user asks to open a graph by name, re-render first: the file on disk may predate the last edit to the YAML.
+- **Error cases deferred:** specify them now or explicitly exclude them.
+- **Precedence exists only in prompt prose:** write an invariant and an observable `then`, e.g. “the revision does not replace the confirmed spec”.
+- **Estimated size or budget:** measure the final artifact with `wc -m` or the relevant script after the last edit.
 
-## Red flags
+### Approval
 
-| Symptom | Reality |
-|---|---|
-| "I'll add the error cases later" | They are behaviours; add them now or list them as out of scope |
-| Spec and code both changed in the same turn | The review gate was skipped; revert to spec-only |
-| A test with no behaviour link | `spec_link.py` suggests the node id; the graph shows it amber until confirmed |
-| Refs copied from a sibling spec | Old specs rot after a repo restructure (stale paths fail lint in bulk) — read them for field shape and tone, and take every path and symbol from a file opened this session |
-| "Implemented" with no tests | It is `untested`; the claim needs a run and a linked test |
-| "Everything green before any test ran" | Without `results.json` every claim is teal; green is earned by a run |
-| A precedence rule ("X prevalece sobre Y, o usuário não pode atropelar") lives only in prose the prompt carries | Enforcement is an invariant plus an observable `then` ("the revision does not replace the confirmed spec"); prose inside generated text is not a guarantee |
-| A plan or spec quotes a size or budget number | Measure it from the artifact (`wc -m`, script output) after the last edit; an estimate drifts from the file and misleads every implementer |
-| A plan step's Red expectation quotes a concrete number | Re-derive it from the constants before executing or dispatching; a literal executor ships the plan's wrong number as green tests |
-| A linked test for an event or fallback dubs the function that supplies the value | Trace the real call path before accepting it: a producer that collapses the value upstream (the reject case returning `None`) leaves the branch unreachable, and the dubbed test stays green forever — wire the test to the lowest real function in the path |
-| An approved cap covers only part of what the code composes (texts and separator, but the block also carries a header) | Re-derive the composed cap from every part that counts, disclose the changed number, and re-approve — the code must not enforce a larger limit than the approved spec states |
-| A graph that clips or looks dense at 960px | It pans and refits. Reshaping the spec for the picture changes the system being specified |
-| A test over a packaged catalog asserts exact membership | The catalog is designed to grow — assert the named entries as a subset plus per-entry invariants (id, digest, cap), or every legitimate addition fails the suite |
-| A fail-open branch never fired in tests because its trigger could not fire (one catalog entry, one mode) | Growth turns the branch on mid-suite: stub the external port fail-fast in the autouse fixture and pin the deterministic path with an explicit test, or every gate test pays the real client's retry budget against a dead host |
+- **New behaviour already coded in the proposal turn:** stop implementation and return to review.
+- **Approved cap omits part of the output:** recalculate with every component, including headers and separators. Disclose the change and seek fresh approval.
+
+### Implementation
+
+- **A failing test expects a number copied from the plan:** derive it from current constants before starting or delegating.
+- **A growing catalog test asserts exact membership:** check required entries as a subset and verify per-entry invariants such as id, digest and cap.
+- **A fail-open branch is dormant with one entry or mode:** make the external port fail fast in the shared test fixture and test the deterministic path explicitly. Otherwise catalog growth can trigger real network retries.
+
+### Verification
+
+- **Unlinked test:** inspect `specg link` suggestions and confirm the test actually proves the behaviour before linking.
+- **A fallback test mocks the value producer:** trace the real call path. If the producer returns `None` upstream, the tested branch may be unreachable. Exercise the real producer before accepting the result.
 
 ## Verification checklist
 
-- [ ] `spec_lint.py` passes (warnings read, not ignored)
-- [ ] every ref path and symbol exists; every cited file was opened
-- [ ] after the last implementation edit, re-lint: refs and measured counts re-derived from the final tree (rename/move sweep)
-- [ ] every behaviour has ≥1 scenario, one `when` each, observable `then`s
-- [ ] graph rendered from this exact file and preview shown (run `window.__probe()` only if you changed the renderer)
-- [ ] approvals came from the user, in a later turn
-- [ ] `spec_link.py --check` passes: every linked test id still exists
-- [ ] `spec_verify.py` run after implementation; no `fail`, no `missing`
-- [ ] refactor plans: `spec_checks.py` run, no step `done` with a red check, unmapped tests triaged
-- [ ] steps closed with `specg done` after a passing run — never on a child's report alone
-- [ ] `specg archive` snapshot taken when the version became the record (as built, before a substantive amendment)
-- [ ] spec committed with the code, `history/` alongside it; delta folded in when shipped
+- [ ] **Draft:** check the hard rules, pass `specg lint` and review warnings.
+- [ ] **Approval:** share the current render and obtain explicit user approval in a later turn before implementation.
+- [ ] **Implementation:** after the final edit, refresh refs and measured counts, then re-lint.
+- [ ] **Behaviour evidence:** `specg link --check` passes; `specg verify` reports no `fail` or `missing`. Close passing steps with `specg done`.
+- [ ] **Refactor evidence:** `specg checks` passes for every completed step. Triage unmapped tests.
+- [ ] **Record:** archive before substantive amendments and at green completion. Fold in shipped deltas and follow the commit rules in Artifacts.
+
+## Maintaining the skill
+
+Work in the source repository. Compare any separate installation before syncing and preserve unrelated changes.
+
+- **Scripts:** test with a bare interpreter (`python spec_lint.py --help`) to catch non-stdlib imports. Use `spec_model.run_command()` rather than direct `subprocess` calls for repo commands; it handles Windows executable paths and child output decoding.
+- **Renderer:** read `references/renderer.md` before changing either view. Its measurement and click tests apply to renderer changes, not routine spec reviews.
 
 ## Files
 

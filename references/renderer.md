@@ -49,19 +49,14 @@
 The payload is the only data a view may read, so a terminal view is allowed — as a projection of
 `build_payload()`, never of the YAML. That is what keeps two views from describing two specs.
 
-- **Lift the paint rule into the payload before the second view exists.** The four-bucket mapping
-  lives inside the page (`effective()`, `ORDER`, `PAL`); a second renderer that cannot read it
-  reimplements it, and the copy quietly becomes the source of truth the day a status moves. Emit a
-  `bucket` per behaviour and per step from `spec_model.py`, make `effective()` read that field, and
-  only then build the second view.
+- **Use the payload's `bucket`.** `effective_bucket()` and `step_bucket()` in `spec_model.py` decide status once. Both `graph.html` and `specg view` read that decision. Keep tab order, counts and ref statuses consistent across views; never derive them independently from YAML.
 - **Do not port the layout.** BFS, the barycenter pass, `fit()` and pan/zoom exist to place nodes on
   a canvas. A terminal reads an adjacency listing: one state per line, its out-transitions beneath
   it with event, guard and the attached behaviour ids, marked with the worst attached bucket; a
   `flow` reads as step → next, in order. Reimplementing node placement in cells is wasted work and
   reads worse than a list.
 - **It is never the review gate.** Approval needs the graph — a listing has nothing to click into
-  and no edges to follow — so share the `file:///` URI for `graph.html` with the reviewer. A text view is for reading a spec while already in a terminal (`specg status`, or
-  a `view` subcommand beside it), never a replacement for `render` in propose/amend.
+  and no edges to follow — so share the `file:///` URI for `graph.html` with the reviewer. Use `specg view` for terminal inspection, never as a replacement for `render` in propose/amend.
 - **Same two constraints as the page:** stdlib only — a Node/npm/TUI framework is exactly the
   dependency the skill refuses — and colour from the bucket alone, off when `NO_COLOR` is set or
   stdout is not a TTY, with width from the terminal and `…` cuts.

@@ -67,6 +67,40 @@ Adopting the skill where the tests already exist.
 
 Name-token matching (`link_style: name`) can pair a test with a behaviour that never described it: the token proves the author typed the id, not that the behaviour exists. Keep explicit links as the default and check every name-matched pair once.
 
+## Correct a spec in place
+
+Use this for draft feedback or corrections to an approved spec. For a change to **shipped behaviour**, use `amend` below.
+
+1. **Resolve intent first.** Map numbered replies to the original questions. If a draft correction is vague, ask once what should change. For irreversible data policies (e.g. merge or fail on conflict), present the options and wait for the user's choice before drafting or delegating.
+2. **Preserve the baseline.** Snapshot a draft to a scratch file before editing: untracked files produce no `git diff`. Archive before changing approved behaviour.
+3. **Apply related answers together.** Follow “Review etiquette in chat” below. Anchor patch hunks on behaviour ids, not repeated `tests:` lines. Bump `version` once per coordinated correction, including drafts.
+4. **Check the whole behaviour.** If visibility changes from persistent to once-only, change `WHILE` to `WHEN`, re-derive every sibling scenario and record the mechanism in context (e.g. first render consumes the message). Lint cannot detect a stale but valid `then`. Fix any sibling invalidated by an approved change in the same bump and name it in the reply.
+5. **Set status by scope**, then lint, render and share the preview again.
+
+| Scope | Status | Review handoff |
+|---|---|---|
+| Draft feedback | Keep `proposed` | Paste the diff below and stop before code. Answers are not approval. |
+| Approved clarification requiring no new implementation | Keep `approved` | Summarise changes field by field. |
+| New or rewritten behaviour requiring implementation | Set the spec and touched behaviours to `proposed`; leave untouched behaviours as they were | Stop for fresh approval before implementing or delegating. |
+
+For a draft, compare the saved copy with the edited file:
+
+```sh
+diff -u --label a/.specs/<cap>/spec.yaml --label b/.specs/<cap>/spec.yaml <scratch> <spec>
+```
+
+## Evaluate against a plan or decision document
+
+**Deliver a verdict, not an edit.**
+
+1. Run `specg lint` and `specg status`. Report the error count and count missing paths separately: a restructure can make valid behaviours look obsolete. Re-derive paths from files opened this session. If git ignores the spec, say that edits stay local and the authority document remains the versioned record.
+2. Compare each behaviour with the authority: rule and scenarios still valid; valid rule but stale mechanism or refs; or missing from the spec. Give each gap a severity and propose a version bump.
+3. Stop. The user chooses whether to amend.
+
+**Only after the user authorises a rewrite:** replace stale refs in bulk and lint again to isolate remaining symbol and content issues. Use one version bump for the whole pass. For planned modules, describe the intent in the rule but cite only existing files or symbols. Prefer a stable port or bare path over a symbol about to disappear; update refs when the replacement lands. Follow the applicable approval gate above.
+
+Save the diff outside scratch storage and give the reviewer its path. After shipping, add an execution note to the verdict with the new version and diff path.
+
 ## amend
 
 Shipped behaviour changes get a delta spec, not an edit of the shipped one.
@@ -108,8 +142,8 @@ Per behaviour:
 2. Turn the skeleton into a real test, named the way the repo names tests.
 3. Link it: `spec_link.py --apply` proposes candidates; confirm the diff, then write. When plain `pytest --collect-only -q` collects nothing, pass the repo's runner via `--collect`, substituting the repo's own invocation (workspace package manager, `cd <dir> &&`, container exec) for the bare `pytest`: `--collect "<runner> pytest <paths> --collect-only -q"`. Node ids come back relative to the **pytest rootdir**, not repo root: `tests:` links carry exactly the prefix pytest prints while `refs:` paths stay repo-root relative — a wrong prefix shows as `moved` in `--check`. Open each candidate before linking: name matching suggests lookalikes, and a candidate whose name names a different field asserts that field.
 4. Run it. Watch it fail for the intended reason.
-5. Minimal implementation. Run the whole suite.
-6. Mark `status: implemented` in the YAML, re-render, next behaviour.
+5. Make the minimal implementation and run the suite. Once green, mark only this behaviour `implemented`.
+6. Run `specg verify` (reuse the suite's JUnit report if available). Confirm the linked test passed, then `specg done <S-N>`. Repeat for the next ready behaviour.
 
 **Do not generate all tests first.** All-RED then all-GREEN produces tests written against imagined interfaces; that is the horizontal slicing `test-driven-development` forbids. Refactor between behaviours only while green. If a scenario turns out to be wrong mid-implementation, stop and amend the spec first — the code follows the approved spec, not the other way round.
 
