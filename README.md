@@ -15,17 +15,23 @@ order states, show me the graph and wait for approval before changing code.
 
 **Without an agent:** use Python 3.9+ and the standard library. No Python packages, web server or build step are needed to render the graph. Your project's own test dependencies are needed to run its tests.
 
-Clone the skills once outside your project. Run the remaining commands from the **project root**, not the skills repository. These examples use Bash or Git Bash:
+Clone this repository once outside your project. Run the remaining commands from the **project root**, not the spec-graph checkout. These examples use Bash or Git Bash:
 
 ```bash
-git clone https://github.com/LuizzDutra/skills.git "$HOME/skills"
+git clone https://github.com/LuizzDutra/spec-graph.git "$HOME/spec-graph"
 ```
 
-If you already have a checkout, point `SKILL` at its `spec-graph` directory instead. The `specg` shortcut lasts for the current shell session.
+If you already have a checkout, point `SKILL` at its directory instead. The `specg` shortcut lasts for the current shell session.
 
 ```bash
-SKILL="$HOME/skills/spec-graph"
+SKILL="$HOME/spec-graph"
 specg() { python "$SKILL/scripts/specg.py" "$@"; }
+```
+
+To keep it inside another repository, such as a skills collection, add it as a submodule instead:
+
+```bash
+git submodule add https://github.com/LuizzDutra/spec-graph.git spec-graph
 ```
 
 ## Render your first graph
