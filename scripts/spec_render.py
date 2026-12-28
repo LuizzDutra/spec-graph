@@ -191,7 +191,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .sc .id{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
   .kw{font-family:var(--mono);font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-right:4px}
   ul.tight{margin:0;padding-left:16px;font-size:12.5px;line-height:1.55}
-  .ref{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:11px;padding:4px 0;border-bottom:1px dashed var(--bd);word-break:break-all}
+  .ref{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:11px;padding:4px 0;border-bottom:1px dashed var(--bd);overflow-wrap:anywhere}
   .ref:last-child{border-bottom:0}
   .ref.bad{color:#cf222e}
   .ref button{border:0;background:transparent;color:var(--acc);cursor:pointer;font:inherit;font-size:10px;margin-left:auto;white-space:nowrap}
