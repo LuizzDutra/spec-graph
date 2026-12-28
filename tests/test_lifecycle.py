@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import specg
 from spec_model import parse_yaml
 from spec_review import approval_key
+from spec_text import View
 
 
 class LifecycleTests(unittest.TestCase):
@@ -24,7 +25,7 @@ class LifecycleTests(unittest.TestCase):
         self.cli('plan')
         self.verify()
 
-    def write_spec(self, version=1, order=(1, 2), after=True, change='', link='test_1', cap='cart'):
+    def write_spec(self, version=1, order=(1, 2), after=True, change='', link='test_1', cap='cart', statuses=None):
         text = f'''spec: {cap}
 title: Cart
 version: {version}
@@ -36,7 +37,7 @@ behaviours:
             text += f'''  - id: BEH-{n:03}
     title: Item {n}
     rule: WHEN item {n} changes the cart SHALL update its total{change if n == 1 else ''}.
-    status: implemented
+    status: {(statuses or {}).get(n, 'implemented')}
     tests: [tests/test_cart.py::{link if n == 1 else 'test_' + str(n)}]
     scenarios:
       - id: SC-{n:03}
@@ -67,6 +68,75 @@ behaviours:
     def close(self, sid='S-1'):
         self.cli('start', sid)
         self.cli('done', sid)
+
+    def test_pending_is_behaviour_only(self):
+        self.write_spec(statuses={1: 'pending', 2: 'approved'})
+        text = self.spec.read_text()
+        self.cli('lint')
+        self.assertEqual(self.spec.read_text(), text)
+        self.spec.write_text(text.replace('status: approved', 'status: pending', 1))
+        self.cli('lint', code=1)
+
+    def test_review_identifies_only_proposals_for_promotion(self):
+        self.write_spec(order=(1, 2, 3), statuses={1: 'proposed', 2: 'pending'})
+        text = self.spec.read_text().replace('status: approved', 'status: proposed')
+        self.spec.write_text(text)
+        report = json.loads(self.cli('review', '--json'))
+        self.assertEqual(report['pending_on_approval'], ['BEH-001'])
+        self.assertEqual(self.spec.read_text(), text)
+        text = text.replace('status: proposed', 'status: approved', 1)
+        self.spec.write_text(text.replace('status: proposed', 'status: pending'))
+        approved = json.loads(self.cli('review', '--json'))
+        self.assertEqual(approved['approval'], 'current')
+        self.assertEqual(approved['fingerprint'], report['fingerprint'])
+        self.assertEqual(approved['pending_on_approval'], [])
+
+    def test_reopened_spec_preserves_unchanged_work(self):
+        self.write_spec(order=(1, 2, 3, 4), change=' immediately',
+                        statuses={1: 'proposed', 2: 'pending', 4: 'proposed'})
+        self.spec.write_text(self.spec.read_text().replace('status: approved', 'status: proposed'))
+        report = json.loads(self.cli('review', '--json'))
+        self.assertEqual(report['pending_on_approval'], ['BEH-001', 'BEH-004'])
+        self.cli('plan', code=1)
+        rows = parse_yaml(self.spec.read_text())['behaviours']
+        self.assertEqual([b['status'] for b in rows], ['proposed', 'pending', 'implemented', 'proposed'])
+
+    def test_rewritten_implementation_loses_passing_bucket(self):
+        text = self.spec.read_text().replace('status: approved', 'status: proposed')
+        text = text.replace('status: implemented', 'status: proposed', 1)
+        self.spec.write_text(text.replace('update its total.', 'update its total immediately.', 1))
+        rows = json.loads(self.cli('view', '--json'))['behaviours']
+        self.assertEqual([b['bucket'] for b in rows], ['proposed', 'implemented'])
+        self.cli('start', 'S-1', code=1)
+
+    def test_pending_buckets_and_terminal(self):
+        self.write_spec(statuses={1: 'pending', 2: 'approved'})
+        for failure in (False, True):
+            self.verify(failure=failure)
+            payload = json.loads(self.cli('view', '--json'))
+            rows = payload['behaviours']
+            self.assertEqual([b['bucket'] for b in rows], ['fail' if failure else 'pending', 'pending'])
+            self.assertEqual(rows[0]['status'], 'pending')
+            self.assertEqual(payload['counts']['buckets']['pending'], 1 if failure else 2)
+            output = '\n'.join(View(payload, 100, True).render('behaviours'))
+            self.assertIn('38;5;208', output)
+        self.write_spec(statuses={1: 'pending', 2: 'proposed'})
+        self.spec.write_text(self.spec.read_text().replace('[tests/test_cart.py::test_1]', '[]'))
+        rows = json.loads(self.cli('view', '--json'))['behaviours']
+        self.assertEqual([b['bucket'] for b in rows], ['pending', 'proposed'])
+        self.assertIn('pending', self.cli('view', '--tab', 'behaviours').lower())
+
+    def test_pending_survives_plan_and_start_until_implemented(self):
+        self.write_spec(statuses={1: 'pending'})
+        pending = self.spec.read_bytes()
+        self.cli('plan')
+        self.cli('start', 'S-1')
+        self.verify()
+        self.assertIn('pending', self.cli('done', 'S-1', code=1))
+        self.assertEqual(self.spec.read_bytes(), pending)
+        self.write_spec()
+        self.verify()
+        self.cli('done', 'S-1')
 
     def test_forced_preview_is_not_approval(self):
         text = self.spec.read_text(encoding='utf-8').replace('status: approved', 'status: proposed')

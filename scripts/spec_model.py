@@ -699,7 +699,7 @@ def validate(spec: dict, root: Path | None = None, check_refs: bool = True) -> R
         if not title:
             report.add_error(f"{bid} needs a title", where)
         bstatus = beh.get("status")
-        if bstatus and bstatus not in STATUSES:
+        if bstatus and bstatus not in (*STATUSES, "pending"):
             report.add_error(f"{bid} has unknown status {bstatus!r}", where)
         if bstatus == "implemented" and not _as_list(beh.get("tests")):
             report.add_warning(f"{bid} is marked implemented but lists no tests", where)
@@ -872,17 +872,13 @@ def _result_for(beh: dict, results: dict | None) -> tuple[str, list]:
 
 #: Every bucket a behaviour or step can be painted as. The HTML palette, the
 #: terminal view and the header counters all key off these names.
-BUCKETS = ("fail", "divergent", "missing", "proposed", "draft", "unverified", "implemented")
+BUCKETS = ("fail", "divergent", "missing", "proposed", "draft", "pending", "unverified", "implemented")
 
 
 def effective_bucket(status: str, result: str, has_run: bool) -> str:
     """The single status→bucket rule, shared by `graph.html` and `spec_text.py`.
 
-    Mirrors `effective()` in `spec_render.py` name for name: a claim of
-    `implemented` is `unverified` until a run backs it up, and `approved` means
-    agreed-but-not-built, which reads as untested. It lives here so the terminal
-    view reads one field instead of re-deriving the rule in a second place —
-    two copies of this rule drift, and colour is status, never decoration.
+    Failure overrides progress. Passing evidence alone cannot promote pending work.
     """
     if result == "fail":
         return "fail"
@@ -893,7 +889,7 @@ def effective_bucket(status: str, result: str, has_run: bool) -> str:
     if status == "divergent":
         return "divergent"
     if status == "approved":
-        return "missing"
+        return "pending"
     return status or "draft"
 
 

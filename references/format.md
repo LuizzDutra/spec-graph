@@ -38,7 +38,7 @@ behaviours:
   - id: BEH-001                     # BEH-NNN, stable, never renumbered
     title: Starting a queued job moves it to running
     rule: "WHEN a queued job is started THE SYSTEM SHALL record started_at and move the job to running."
-    status: approved                # draft | proposed | approved | implemented
+    status: pending                 # draft | proposed | pending | implemented
     transition: T-1                 # optional link into the machine/flow
     after: [BEH-000]                # optional: this behaviour implements after that one
     scenarios:
@@ -190,25 +190,25 @@ The token is literal in the YAML: a Portuguese repo writes `O SISTEMA SHALL regi
 ## Status lifecycle
 
 ```
-draft ──▶ proposed ──▶ approved ──▶ implemented
-             │             │             │
-             └── superseded            divergent (a test disagrees)
+Spec:       draft → proposed → approved → implemented
+Behaviour:  draft → proposed → pending  → implemented
 ```
 
 | status | who sets it | what it means |
 |---|---|---|
 | `draft` | the agent, while writing | not shown to anyone yet; may not even lint clean |
 | `proposed` | propose and ingest, at the end of their turn | rendered and awaiting the human's approval — the agent stops here |
-| `approved` | the human, in a later message | the gate passed, implementation may start |
+| `approved` | the human, in a later message | spec only: the gate passed, implementation may start |
+| `pending` | recorded on human approval | behaviour only: accepted, awaiting implementation. Legacy behaviour `approved` is accepted as an alias. |
 | `implemented` | the agent, once a linked test passes | evidence exists; still teal until a run is recorded |
 | `divergent` | the report, never the file | an approved behaviour whose test disagrees |
 | `superseded` | the human | replaced by another capability or a folded delta |
 
-Only a human moves a spec to `approved`. `spec_verify.py` never edits the file: it reports pass/fail and the graph paints the difference. `divergent` is the case where the spec was approved and the code does something else — decide *with the user* whether the spec or the code is wrong.
+Only a human moves a spec to `approved`. Record `pending` for all `proposed` behaviours in the same edit. When adding or materially rewriting requirements, reopen the spec and only the new or rewritten behaviours as `proposed`, even if an earlier implementation passed. Keep unchanged behaviours in their current states. `spec_verify.py` never edits the file: it reports pass/fail and the graph paints the difference. `divergent` is the case where the spec was approved and the code does something else — decide *with the user* whether the spec or the code is wrong.
 
 A spec can be born `proposed` while describing behaviour that already ships — a flow of the current request path plus a new feature, for instance. Mark the shipped behaviours `implemented` with their linked tests (teal until a run is recorded) and only the genuinely new ones `proposed`; the spec-level status stays `proposed` until the human approves.
 
-The graph paints four buckets, not six: `implemented` (teal without a test run, green with one), `untested`, `proposed`, `failing`. `approved` folds into `untested` — agreed and not built is untested, and a separate bucket told the reviewer nothing — while `draft` and `divergent` keep their own colours but stay out of the legend. Palette details belong to `references/renderer.md`.
+The legend shows `implemented` (teal without a run, green with passing evidence), `untested` (implemented but missing evidence after a run), `proposed` (purple), `pending` (orange, including legacy `approved`) and `failing` (red). Failure takes precedence. `draft` and `divergent` keep their own colours but stay out of the legend. Palette details belong to `references/renderer.md`.
 
 ### Recording approval
 

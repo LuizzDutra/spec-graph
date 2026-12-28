@@ -302,12 +302,12 @@ TEMPLATE = r"""<!DOCTYPE html>
   const DARK = luminance(FG) > 0.5;
   const PAL = DARK
     ? { implemented: "#3fb950", unverified: "#2dd4bf", fail: "#f85149", divergent: "#f85149", missing: "#d29922",
-        approved: "#4493f8", proposed: "#aa91ee", draft: "#8b949e", none: "#8b949e", added: "#3fb950", changed: "#d29922" }
+        approved: "#4493f8", pending: "#ff9138", proposed: "#aa91ee", draft: "#8b949e", none: "#8b949e", added: "#3fb950", changed: "#d29922" }
     : { implemented: "#1a7f37", unverified: "#0f766e", fail: "#cf222e", divergent: "#cf222e", missing: "#9a6700",
-        approved: "#0969da", proposed: "#7a5cf0", draft: "#6e7781", none: "#6e7781", added: "#1a7f37", changed: "#9a6700" };
-  const ORDER = ["fail", "divergent", "missing", "proposed", "draft", "unverified", "implemented"];
-  const RANK = { fail: 9, divergent: 9, missing: 8, proposed: 7, draft: 6, unverified: 4, implemented: 3, none: 1 };
-  const RANK_LABEL = { fail: "failing", divergent: "divergent", missing: "untested", proposed: "proposed",
+        approved: "#0969da", pending: "#bb4b00", proposed: "#7a5cf0", draft: "#6e7781", none: "#6e7781", added: "#1a7f37", changed: "#9a6700" };
+  const ORDER = ["fail", "divergent", "missing", "proposed", "draft", "pending", "unverified", "implemented"];
+  const RANK = { fail: 9, divergent: 9, missing: 8, proposed: 7, draft: 6, pending: 5, unverified: 4, implemented: 3, none: 1 };
+  const RANK_LABEL = { fail: "failing", divergent: "divergent", missing: "untested", proposed: "proposed", pending: "pending",
                        draft: "draft", unverified: "implemented", implemented: "implemented" };
 
   const KIND = DATA.kind || "behaviour";
@@ -329,9 +329,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     // "implemented" is a claim until a test run backs it up.
     if (b.status === "implemented" && !DATA.generated) return "unverified";
     if (b.status === "divergent") return "divergent";
-    // `approved` in the YAML means agreed and not built, which the graph shows as
-    // untested: a separate bucket for "agreed" carried no information.
-    if (b.status === "approved") return "missing";
+    if (b.status === "approved") return "pending";
     return b.status || "draft";
   }
   const effOf = id => behById[id] ? effective(behById[id]) : "none";
@@ -363,7 +361,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     const tally = {};
     DATA.behaviours.forEach(b => { const e = effective(b); tally[e] = (tally[e] || 0) + 1; });
     const jumpFor = k => ({ implemented: "implemented", unverified: "implemented", missing: "missing",
-                            proposed: "proposed", fail: "fail" }[k] || "");
+                            proposed: "proposed", pending: "pending", fail: "fail" }[k] || "");
     const coverage = DATA.report.stats.coverage;
     const scenarios = DATA.behaviours.reduce((n, b) => n + b.scenarios.length, 0);
     stats = [['behaviours', c.behaviours, false, ''], ['scenarios', scenarios, false, '']];
@@ -419,7 +417,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   $$(".tab").forEach(b => b.addEventListener("click", () => setTab(b.dataset.tab)));
 
   // ---- filters -----------------------------------------------------------
-  const filterValues = ["implemented", "missing", "proposed", "fail"];
+  const filterValues = ["implemented", "missing", "proposed", "pending", "fail"];
   $("#filters").innerHTML = filterValues.map(s =>
     `<button class="fchip" data-v="${s}" data-on="false" style="color:${PAL[s]}"><span class="dot"></span>${RANK_LABEL[s]}</button>`).join("");
   $$(".fchip").forEach(chip => chip.addEventListener("click", () => {
@@ -440,10 +438,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   function matches(b) {
     if (state.filters.size) {
       const eff = effective(b);
-      const untested = !(b.tests || []).length || eff === "missing";
-      const built = eff === "implemented" || eff === "unverified";
-      const ok = state.filters.has(eff) || (state.filters.has("missing") && untested)
-        || (state.filters.has("implemented") && built);
+      const ok = state.filters.has(eff === "unverified" ? "implemented" : eff);
       if (!ok) return false;
     }
     if (!state.q) return true;
@@ -973,9 +968,9 @@ TEMPLATE = r"""<!DOCTYPE html>
       ? [["done", "done"], ["doing", "doing"], ["todo", "todo"], ["blocked", "blocked"]]
       : DATA.generated
         ? [["implemented", "implemented & passing"], ["missing", "untested"],
-           ["proposed", "proposed"], ["fail", "failing"]]
+           ["proposed", "proposed"], ["pending", "pending"], ["fail", "failing"]]
         : [["unverified", "implemented"], ["missing", "untested"],
-           ["proposed", "proposed"], ["fail", "failing"]];
+           ["proposed", "proposed"], ["pending", "pending"], ["fail", "failing"]];
     $("#legend").innerHTML = legendItems.map(([k, label]) =>
       `<span><i style="background:${PAL[k]};opacity:.55"></i>${label}</span>`).join("") +
       (IS_REF

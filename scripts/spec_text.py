@@ -28,15 +28,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from spec_lifecycle import artifact, read_results  # noqa: E402
-from spec_model import SpecError, build_payload, load_spec, validate  # noqa: E402
+from spec_model import BUCKETS as ORDER, SpecError, build_payload, load_spec, validate  # noqa: E402
 
-#: Worst first, matching the order the HTML groups the behaviour cards in.
-ORDER = ("fail", "divergent", "missing", "proposed", "draft", "unverified", "implemented")
 LABEL = {
     "fail": "failing",
     "divergent": "divergent",
     "missing": "untested",
     "proposed": "proposed",
+    "pending": "pending",
     "draft": "draft",
     "unverified": "implemented",   # teal: claimed, no run behind it
     "implemented": "implemented",
@@ -46,6 +45,7 @@ MARK = {
     "divergent": "✗",
     "missing": "○",
     "proposed": "◇",
+    "pending": "◷",
     "draft": "·",
     "unverified": "◐",
     "implemented": "●",
@@ -56,6 +56,7 @@ ANSI = {
     "divergent": "31",
     "missing": "33",
     "proposed": "35",
+    "pending": "38;5;208",
     "draft": "90",
     "unverified": "36",
     "implemented": "32",
@@ -395,9 +396,7 @@ class View:
 
 def worst_bucket(buckets: list[str]) -> str:
     """The worst painted bucket wins: `fail` > `missing` > ... > `implemented`."""
-    rank = {"fail": 9, "divergent": 9, "missing": 8, "proposed": 7, "draft": 6, "unverified": 4, "implemented": 3}
-    known = [b for b in buckets if b in rank]
-    return max(known, key=lambda b: rank[b]) if known else "none"
+    return min((b for b in buckets if b in ORDER), key=ORDER.index, default="none")
 
 
 def choose_colour(mode: str) -> bool:

@@ -16,7 +16,7 @@ ASSUMPTIONS
 → Correct these now, or I will proceed with them.
 ```
 
-Write `status: proposed` and `approval: pending`, lint, run `specg review`, render, share the printed `file:///` URI on its own line and stop with a short block. Keep the fingerprint with the review. Only after explicit approval of that contract, record the reviewed fingerprint and `status: approved` in the YAML. Re-run `review` to confirm `current`.
+Write `status: proposed` and `approval: pending`, lint, run `specg review`, render, share the printed `file:///` URI on its own line and stop with a short block. Keep the fingerprint with the review. Only after explicit approval of that contract, record the reviewed fingerprint and top-level `status: approved` in the YAML. In that edit set each `proposed` behaviour listed by `review` to `pending`. Preserve all other statuses. Re-run `review` to confirm `current` and no proposals left to promote.
 
 ```
 order-lifecycle · machine tier · 9 behaviours · 14 scenarios

@@ -177,6 +177,8 @@ def review(path: Path, argv: list[str], latest: Path | None) -> int:
         raise SpecError('review requires a behaviour spec')
     errors = [e['message'] for e in validate(data, spec.root).errors]
     report = {'approval': approval_state(data), 'fingerprint': approval_key(data), 'errors': errors}
+    if not errors:
+        report['pending_on_approval'] = [b['id'] for b in data['behaviours'] if b.get('status') == 'proposed']
     if data.get('delta_of'):
         if args.base:
             raise SpecError('delta review uses the sibling spec.yaml, not --base')
@@ -199,6 +201,8 @@ def review(path: Path, argv: list[str], latest: Path | None) -> int:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
         print(f"approval {report['approval']} · review fingerprint: {report['fingerprint']}")
+        if report.get('pending_on_approval'):
+            print('  on human approval, set status to pending:', ', '.join(report['pending_on_approval']))
         if 'base_fingerprint' in report:
             print('base_fingerprint:', report['base_fingerprint'])
         if 'fold' in report:

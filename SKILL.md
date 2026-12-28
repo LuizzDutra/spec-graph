@@ -52,7 +52,7 @@ The refactor mode is where plans go wrong in practice — read `references/refac
 Before editing, follow the matching procedure in `references/workflows.md`:
 
 - **Evaluate against a plan or decision document:** report gaps and stop. A verdict is not permission to edit.
-- **Correct a spec in place:** snapshot first, batch answers into one version bump, lint and preview again. Drafts stay `proposed`; approved clarifications stay `approved`. New or rewritten behaviour needing implementation reopens review: set the spec and affected behaviours to `proposed` and wait for fresh approval.
+- **Correct a spec in place:** snapshot first, batch answers into one version bump, lint and preview again. Drafts stay `proposed`; approved clarifications stay `approved`. New or rewritten behaviour needing implementation reopens review: set the spec and affected behaviours to `proposed`, preserve unchanged `pending` and `implemented` behaviours and wait for fresh approval.
 - **Change shipped behaviour:** use `amend` (a separate delta), not an in-place correction.
 
 ## Hard rules
@@ -80,7 +80,7 @@ python "$SKILL/scripts/specg.py" render
 
 Share the exact `file:///` URI on its own line, preserving URL encoding. Ask open questions and **stop**. Answers clarify the draft; only explicit approval starts implementation.
 
-**After approval.** Record the fingerprint shown at review as top-level `approval: sha256-…` and set `status: approved`. Never copy a new fingerprint over a stale approval without fresh review. Create the plan once. Repeat from `next` for each ready step, using the returned step id:
+**After approval.** Record the fingerprint shown at review as top-level `approval: sha256-…` and set the spec to `status: approved`. In the same edit, change every `proposed` behaviour to `pending` and leave all other behaviours unchanged. Never copy a new fingerprint over a stale approval without fresh review. Create the plan once. Repeat from `next` for each ready step, using the returned step id:
 
 ```sh
 python "$SKILL/scripts/specg.py" plan
@@ -196,7 +196,7 @@ when they are not.
 
 1. `specg plan` requires an approved or implemented spec with a current review fingerprint. `--force` allows preview only; it cannot authorise execution.
 2. `specg next --brief` → hand each brief to a child (or do it yourself), one behaviour at a time.
-3. `specg start S-2` before work. Follow the red-green cycle in `references/workflows.md`, then run `specg verify` to refresh `results.json` and the graph.
+3. `specg start S-2` before work. Planning and starting a step leave the behaviour `pending`; mark it `implemented` only once the change is built and its linked test passes. Follow the red-green cycle in `references/workflows.md`, then run `specg verify` to refresh `results.json` and the graph.
 4. `specg done S-2` only when the behaviour is `implemented` and its linked test evidence says `pass`. Pending behaviours can keep `verify` at exit 1 during development; inspect the rows before closing the current step. Never close on a setup error. `--force --why "…"` records an exception, not evidence.
 5. `specg block S-2 --note "why"` when a step stops — the note lands in the plan, not only in chat.
 
@@ -243,7 +243,7 @@ Re-render before opening a named graph. Share the URI, not a prose copy of the s
 - **Needs review** — jump to unresolved behaviours, dead refs, unowned graph elements or blocked steps.
 - **Inspector** — see evidence reasons and changed fields (`--diff`). Behaviour, scenario and step selections persist across tabs; **Copy link** includes the entity id in the file URI.
 
-**Read status carefully.** Teal means implemented without verification; green requires passing evidence. `approved` appears as untested, `proposed` has its own colour, and a failing test or check stays red even on a closed step.
+**Read status carefully.** Teal means implemented without verification; green requires passing evidence. Orange means `pending` (including legacy behaviour `approved`), purple means `proposed`, and a failing test or check stays red even on a closed step.
 
 For terminal review, use `specg view` (`--tab trace`, `--width`, `NO_COLOR`). It shows the same data but does not replace the interactive preview for approval.
 
