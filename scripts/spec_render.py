@@ -224,7 +224,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   .tip{color:var(--muted);font-size:11.5px}
   @media (max-width:880px){
     main{flex-direction:column;align-items:stretch}
-    #stage{height:460px;width:100%}
+    #stage{height:460px;width:100%;flex:none}
     #inspector{position:static;width:auto;max-width:none;max-height:none;flex:none;order:0;margin-bottom:12px}
     #inspector .ihead{margin:-14px -14px 0}
     .cards{grid-template-columns:1fr}
@@ -669,20 +669,44 @@ TEMPLATE = r"""<!DOCTYPE html>
     if (parent) parent.appendChild(node);
     return node;
   }
-  function wrap(text, max, maxLines = 3) {
-    const words = String(text).split(/\s+/), lines = [];
-    let cur = "";
-    for (const w of words) {
-      if ((cur + " " + w).trim().length > max && cur) { lines.push(cur); cur = w; }
-      else cur = (cur + " " + w).trim();
+  function wrap(text, measure, width, limit) {
+    const lines = [];
+    let line = "";
+    for (const word of String(text).trim().split(/\s+/)) {
+      const next = line ? `${line} ${word}` : word;
+      if (measure(next) <= width) { line = next; continue; }
+      if (line) lines.push(line);
+      line = "";
+      for (const ch of word) {
+        if (line && measure(line + ch) > width) { lines.push(line); line = ""; }
+        line += ch;
+        if (lines.length >= limit) break;
+      }
+      if (lines.length >= limit) break;
     }
-    if (cur) lines.push(cur);
-    if (lines.length > maxLines) {
-      const kept = lines.slice(0, maxLines);
-      kept[maxLines - 1] = kept[maxLines - 1].replace(/[ ,;:]?\S*$/, "…");
-      return kept;
+    if (line) lines.push(line);
+    if (lines.length > limit) {
+      lines.length = limit;
+      const last = Array.from(lines.pop());
+      while (last.length && measure(last.join("") + "…") > width) last.pop();
+      lines.push(last.join("").trimEnd() + "…");
     }
     return lines;
+  }
+
+  function ruler(attrs) {
+    const sample = el("text", { ...attrs, visibility: "hidden" }, svg);
+    const widths = new Map();
+    return {
+      measure(value) {
+        if (!widths.has(value)) {
+          sample.textContent = value;
+          widths.set(value, sample.getComputedTextLength());
+        }
+        return widths.get(value);
+      },
+      remove: () => sample.remove(),
+    };
   }
   const svg = $("#svg"), view = $("#view");
 
@@ -762,6 +786,11 @@ TEMPLATE = r"""<!DOCTYPE html>
       layer.forEach((n, i) => pos.set(n.id, i));
     });
 
+    m.byId = Object.fromEntries(m.nodes.map(n => [n.id, n]));
+    if (m.kind === "machine") {
+      layoutMachine(m, layers);
+      return m;
+    }
     const R = m.kind === "plan" ? 52 : 44;
     const COL = m.kind === "plan" ? 215 : 190, ROW = m.kind === "plan" ? 160 : 140, PAD = 76;
     const tallest = Math.max(...[...layers.values()].map(l => l.length));
@@ -774,11 +803,115 @@ TEMPLATE = r"""<!DOCTYPE html>
         n.r = R;
       });
     });
-    m.byId = Object.fromEntries(m.nodes.map(n => [n.id, n]));
     return m;
   }
 
+  const eventFont = { "font-size": 12.5, "font-family": "var(--mono)" };
+  function layoutMachine(m, layers) {
+    const font = ruler(eventFont);
+    const columns = new Map();
+    for (const [depth, nodes] of [...layers].sort(([a], [b]) => a - b)) {
+      nodes.forEach(n => Object.assign(n, { depth, r: 46, loops: [] }));
+      columns.set(depth, { nodes, half: 46, gap: 98, links: [] });
+    }
+    const returns = [];
+    for (const e of m.edges) {
+      const a = m.byId[e.from], b = m.byId[e.to];
+      if (!a || !b) continue;
+      e.lines = wrap(e.event, font.measure, 148, 3);
+      e.w = Math.ceil(Math.max(0, ...e.lines.map(font.measure))) + (e.behaviours.length ? 22 : 0) + 12;
+      e.h = Math.max(24, e.lines.length * 15 + 8);
+      if (a === b) a.loops.push(e);
+      else if (Math.abs(a.depth - b.depth) > 1) returns.push(e);
+      else {
+        const col = columns.get(Math.min(a.depth, b.depth));
+        col.links.push(e);
+        col.gap = Math.max(col.gap, e.w + 56);
+      }
+    }
+    font.remove();
+
+    // Each loop needs a clear rail outside all the labels nested inside it.
+    let x = 0;
+    for (const col of columns.values()) {
+      let y = 0;
+      for (const n of col.nodes) {
+        let rail = n.r, rise = n.r + 24;
+        n.loops.forEach(e => {
+          rail = Math.max(rail + 9, e.w / 2 + 10);
+          e.rail = rail;
+          e.rise = rise + e.h / 2;
+          rise += e.h + 10;
+        });
+        col.half = Math.max(col.half, rail);
+        n.y = y + rise;
+        y = n.y + n.r + 28;
+      }
+      x += col.half;
+      const center = (col.nodes[0].y + col.nodes[col.nodes.length - 1].y) / 2;
+      col.nodes.forEach(n => { n.x = x; n.y -= center; });
+      x += col.half + col.gap;
+      col.mid = x - col.gap / 2;
+    }
+
+    let bottom = Math.max(...m.nodes.map(n => n.y + n.r));
+    for (const col of columns.values()) {
+      for (const n of col.nodes) {
+        n.loops.forEach((e, i) => {
+          const lx = n.x, ly = n.y - e.rise, r = e.rail;
+          const fraction = i / n.loops.length;
+          const dx = n.r * (0.25 + 0.55 * fraction), y = n.y - Math.sqrt(n.r ** 2 - dx ** 2);
+          const shoulder = n.y - n.r - 14 + 22 * fraction;
+          const d = `M ${lx-dx} ${y} Q ${lx-r} ${shoulder+12} ${lx-r} ${shoulder}
+            V ${ly+10} q 0 -10 10 -10 H ${lx+r-10} q 10 0 10 10
+            V ${shoulder} Q ${lx+r} ${shoulder+12} ${lx+dx} ${y}`;
+          e.geo = { lx, ly, d };
+        });
+      }
+      // Pack labels around their ideal midpoints, sharing a lane budget in both directions.
+      const mid = e => (m.byId[e.from].y + m.byId[e.to].y) / 2;
+      col.links.sort((a,b) => mid(a) - mid(b));
+      let next = -Infinity, shift = 0;
+      for (const e of col.links) {
+        e.y = Math.max(mid(e), next + e.h / 2);
+        next = e.y + e.h / 2 + 12;
+        shift = Math.max(shift, (e.y - mid(e)) / 2);
+      }
+      const inset = col.gap / 2 - 14;
+      for (const e of col.links) {
+        const a = m.byId[e.from], b = m.byId[e.to], lx = col.mid, ly = e.y - shift;
+        const side = n => Math.sign(lx - n.x);
+        const port = n => {
+          const dy = Math.max(-24, Math.min(24, (ly - n.y) * 0.48));
+          return `${n.x + side(n) * Math.sqrt(n.r ** 2 - dy ** 2)} ${n.y + dy}`;
+        };
+        const ax = lx - side(a) * inset, bx = lx - side(b) * inset;
+        const span = a.depth === b.depth ? 0 : side(a) * e.w / 2;
+        const d = `M ${port(a)} C ${ax} ${a.y} ${ax} ${ly} ${lx-span} ${ly}
+          H ${lx+span} C ${bx} ${ly} ${bx} ${b.y} ${port(b)}`;
+        e.geo = { lx, ly, d };
+        bottom = Math.max(bottom, ly + e.h / 2);
+      }
+    }
+    for (const e of returns) {
+      const a = m.byId[e.from], b = m.byId[e.to];
+      const lx = (a.x + b.x) / 2, ly = bottom + 32 + e.h / 2;
+      const drop = (n, other) => {
+        const col = columns.get(n.depth);
+        if (n === col.nodes[col.nodes.length - 1]) return { x: n.x, y: n.y + n.r, rail: n.x };
+        const side = Math.sign(other.x - n.x);
+        return { x: n.x + side * n.r, y: n.y, rail: n.x + side * (col.half + 8) };
+      };
+      const start = drop(a, b), end = drop(b, a);
+      const d = `M ${start.x} ${start.y} H ${start.rail} V ${ly} H ${end.rail} V ${end.y}`
+        + (end.rail === end.x ? "" : ` H ${end.x}`);
+      e.geo = { lx, ly, d };
+      bottom = ly + e.h / 2;
+    }
+  }
+
   function edgeGeometry(e, m) {
+    if (e.geo) return e.geo;
     const a = m.byId[e.from], b = m.byId[e.to];
     if (!a || !b) return null;
     if (e.from === e.to) {
@@ -822,11 +955,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     const m = layout(model());
     window.__model = m;
     const stage = $("#stage");
-    const ys = m.nodes.map(n => n.y);
-    const targetH = Math.round(Math.min(700, Math.max(340, (Math.max(...ys) - Math.min(...ys)) + 120)));
-    if (Math.abs(stage.clientHeight - targetH) > 6) stage.style.height = targetH + "px";
-    const W = stage.clientWidth, H = stage.clientHeight;
-    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
     view.innerHTML = "";
 
     const defsEl = el("defs", {}, view);
@@ -835,6 +964,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     el("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: "context-stroke" }, marker);
 
     const gEdges = el("g", {}, view);
+    const gLabels = el("g", {}, view);
     const gNodes = el("g", {}, view);
     const q = state.q;
 
@@ -869,19 +999,18 @@ TEMPLATE = r"""<!DOCTYPE html>
       }, gEdges).addEventListener("click", openEdge);
 
       if (e.event) {
-        const label = el("g", { opacity: dim ? 0.2 : 1, transform: `translate(${geo.lx},${geo.ly})`, "data-hit": "edge" }, gEdges);
+        const label = el("g", { opacity: dim ? 0.2 : 1, transform: `translate(${geo.lx},${geo.ly})`, "data-hit": "edge" }, gLabels);
         // The label sits on top of the 1.8px path, so it has to be the click target too.
         label.style.cursor = "pointer";
         label.addEventListener("click", openEdge);
-        const text = el("text", {
-          "text-anchor": "middle", "dominant-baseline": "middle", "font-size": "12.5",
-          "font-family": "var(--mono)", fill: FG, "paint-order": "stroke",
-          stroke: CARD === "transparent" ? "transparent" : CARD, "stroke-width": "4",
-        }, label);
-        text.textContent = e.event;
-        const bb = text.getBBox ? text.getBBox() : { width: e.event.length * 7, height: 12 };
+        el("title", {}, label).textContent = e.event;
+        el("rect", { x: -e.w/2, y: -e.h/2, width: e.w, height: e.h, rx: 6, fill: CARD }, label);
+        const text = el("text", { ...eventFont, "text-anchor": "middle", "dominant-baseline": "central", fill: FG }, label);
+        e.lines.forEach((line, i) => {
+          el("tspan", { x: e.behaviours.length ? -11 : 0, y: (i - (e.lines.length - 1)/2) * 15 }, text).textContent = line;
+        });
         if (e.behaviours.length) {
-          const badge = el("g", { transform: `translate(${bb.width / 2 + 9},0)` }, label);
+          const badge = el("g", { transform: `translate(${e.w / 2 - 15},0)` }, label);
           el("circle", { r: "8.5", fill: color, "fill-opacity": "0.16", stroke: color, "stroke-width": "1" }, badge);
           const n = el("text", { "text-anchor": "middle", "dominant-baseline": "central", "font-size": "10.5",
             fill: color, "font-family": "var(--mono)" }, badge);
@@ -902,6 +1031,8 @@ TEMPLATE = r"""<!DOCTYPE html>
     }
 
     // nodes
+    const nodeFont = { "font-size": IS_REF ? 11 : 13, "font-weight": 600, "font-family": "inherit" };
+    const titleFont = ruler(nodeFont);
     for (const n of m.nodes) {
       const health = nodeHealth(n.id, m);
       const color = PAL[health] || MUTED;
@@ -923,12 +1054,11 @@ TEMPLATE = r"""<!DOCTYPE html>
       const touched = diffs.has(n.id) || behs.some(id => diffs.has(id));
       if (touched) el("circle", { r: n.r + 9, fill: "none", stroke: PAL.changed, "stroke-width": 1.4, "stroke-dasharray": "2 3" }, g);
 
-      const lines = wrap(n.name, IS_REF ? 15 : 12, IS_REF ? 4 : 3);
+      const lines = wrap(n.name, titleFont.measure, 2 * n.r - 20, IS_REF ? 4 : 3);
       const tip = el("title", {}, g);
       tip.textContent = n.name;
       const t = el("text", {
-        "text-anchor": "middle", "dominant-baseline": "middle", "font-size": IS_REF ? "11" : "13", fill: FG,
-        "font-weight": "600", "font-family": "inherit",
+        ...nodeFont, "text-anchor": "middle", "dominant-baseline": "middle", fill: FG,
       }, g);
       const startY = -(lines.length - 1) * 7 + (behs.length ? -4 : 0);
       lines.forEach((line, i) => {
@@ -963,6 +1093,8 @@ TEMPLATE = r"""<!DOCTYPE html>
       g.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") g.dispatchEvent(new MouseEvent("click")); });
     }
 
+    titleFont.remove();
+
     // legend
     const legendItems = IS_REF
       ? [["done", "done"], ["doing", "doing"], ["todo", "todo"], ["blocked", "blocked"]]
@@ -976,6 +1108,11 @@ TEMPLATE = r"""<!DOCTYPE html>
       (IS_REF
         ? `<span><i style="background:transparent;border:1px solid ${MUTED}"></i>arrow = prerequisite → next</span><span>badge = attached check</span>`
         : `<span><i style="background:transparent;border:1px dashed ${MUTED}"></i>dashed edge = no behaviour</span>`);
+
+    const targetH = Math.round(Math.min(700, Math.max(340, view.getBBox().height + 64 + $("#legend").offsetHeight)));
+    if (Math.abs(stage.clientHeight - targetH) > 6) stage.style.height = targetH + "px";
+    const W = stage.clientWidth, H = stage.clientHeight;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
 
     // pan / zoom (rebind once)
     if (!draw.bound) {
@@ -1056,7 +1193,7 @@ TEMPLATE = r"""<!DOCTYPE html>
 
   function fit() {
     const bbox = view.getBBox ? view.getBBox() : null;
-    const W = usableW(), H = $("#stage").clientHeight;
+    const W = usableW(), H = $("#stage").clientHeight - $("#legend").offsetHeight;
     if (!bbox || !bbox.width || !window.__vt) return;
     const pad = 24;
     const raw = Math.min((W - pad * 2) / bbox.width, (H - pad * 2) / bbox.height, 1.4);
