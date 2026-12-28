@@ -4,6 +4,8 @@ Spec Graph turns a feature's rules into a local, interactive HTML graph. Reviewe
 
 For example, a customer can cancel an order before it ships. **What happens if the order has already shipped?** A graph makes the missing case easy to spot. Add the rule and its scenario to the YAML, then render again.
 
+![Spec Graph showing the file-tracking lifecycle graph with the Workspace only state selected and its behaviour inspector open](assets/graph.webp)
+
 ## Use it in your project
 
 **With a coding agent:** install the entire `spec-graph/` directory in a skills location your agent reads. The [agent instructions](SKILL.md) describe the review and implementation workflow. In Pi, for example, try:
