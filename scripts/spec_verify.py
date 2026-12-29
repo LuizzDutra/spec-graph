@@ -51,29 +51,45 @@ from spec_model import SpecError, SpecSession, _as_list, run_command  # noqa: E4
 BEH_IN_NAME = re.compile(r"BEH[-_]?(\d{3})(?!\d)")
 
 
+class _JUnitTarget:
+    def __init__(self):
+        self.cases = []
+        self.stack = []
+
+    def start(self, tag, attrs):
+        parent = self.stack[-1] if self.stack else None
+        case = None
+        if tag == 'testcase':
+            case = {'classname': attrs.get('classname', ''), 'name': attrs.get('name', ''),
+                    'ok': True, 'skipped': False, 'time': float(attrs.get('time') or 0), 'message': ''}
+            self.cases.append(case)
+        elif parent is not None:
+            if tag in ('failure', 'error'):
+                parent.setdefault(tag, attrs.get('message', ''))
+            elif tag == 'skipped':
+                parent['skipped'] = True
+        self.stack.append(case)
+
+    def end(self, tag):
+        case = self.stack.pop()
+        if case is not None:
+            error = case.pop('error', None)
+            message = case.pop('failure', error)
+            if message is not None:
+                case['message'] = message
+                case['skipped'] = False
+            case['ok'] = message is None and not case['skipped']
+
+    def close(self):
+        return self.cases
+
+
 def junit_tests(path: Path) -> list[dict]:
-    tree = ET.parse(path)
-    root = tree.getroot()
-    cases = []
-    for case in root.iter("testcase"):
-        classname = case.get("classname") or ""
-        name = case.get("name") or ""
-        failure = case.find("failure")
-        error = case.find("error")
-        bad = failure if failure is not None else error
-        failed = bad is not None
-        skipped = not failed and case.find("skipped") is not None
-        cases.append(
-            {
-                "classname": classname,
-                "name": name,
-                "ok": not failed and not skipped,
-                "skipped": skipped,
-                "time": float(case.get("time") or 0),
-                "message": (bad.get("message", "") if bad is not None else "") if failed else "",
-            }
-        )
-    return cases
+    parser = ET.XMLParser(target=_JUnitTarget())
+    with path.open('rb') as stream:
+        while chunk := stream.read(65536):
+            parser.feed(chunk)
+    return parser.close()
 
 
 def full_id(case: dict) -> str:
@@ -91,6 +107,34 @@ def junit_identity(node: str) -> tuple[str, str]:
     path, *parents, name = base.split('::')
     module = path.removesuffix('.py').replace('/', '.')
     return '.'.join([module, *parents]), name + bracket + params
+
+
+def evidence_rows(behaviours: list[dict], cases: list[dict], allow_name_tokens: bool):
+    owners = {}
+    matches = {beh['id']: [] for beh in behaviours}
+    for beh in behaviours:
+        for link in _as_list(beh.get('tests')):
+            link = str(link)
+            key = junit_identity(link) if '::' in link.partition('[')[0] else link
+            owners.setdefault(key, set()).add(beh['id'])
+
+    for case in cases:
+        name = case['name']
+        targets = owners.get((case['classname'], name))
+        bare = owners.get(name)
+        if bare:
+            targets = bare.union(targets or ())
+        if allow_name_tokens:
+            token = BEH_IN_NAME.search(name)
+            if token:
+                bid = f'BEH-{token.group(1)}'
+                if bid in matches and (not targets or bid not in targets):
+                    matches[bid].append(case)
+        for bid in targets or ():
+            matches[bid].append(case)
+
+    for beh in behaviours:
+        yield evidence(beh, matches.pop(beh['id']), allow_name_tokens)
 
 
 def evidence(behaviour: dict, cases: list[dict], allow_name_tokens: bool) -> dict:
@@ -209,8 +253,8 @@ def verify(args, out: Path, session: SpecSession | None = None) -> int:
     behaviours = [b for b in (spec.data.get("behaviours") or []) if isinstance(b, dict) and b.get("id")]
     table: dict[str, dict] = {}
     rows = []
-    for beh in behaviours:
-        row = evidence(beh, cases, allow_name_tokens=(link_style == "name"))
+    evidence_by_behaviour = evidence_rows(behaviours, cases, allow_name_tokens=(link_style == 'name'))
+    for beh, row in zip(behaviours, evidence_by_behaviour):
         row["fingerprint"] = behaviour_key(spec.data, beh)
         table[str(beh["id"])] = row
         rows.append((str(beh["id"]), beh.get("title") or "", row["status"], len(row["tests"])))

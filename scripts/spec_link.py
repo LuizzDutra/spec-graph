@@ -27,6 +27,7 @@ import math
 import re
 import sys
 from datetime import datetime, timezone
+from functools import cached_property
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -77,14 +78,22 @@ def test_tokens(node_id: str) -> set[str]:
     return tokens(tail.removeprefix('test_'))
 
 
-def build_idf(tokens_by_test: dict[str, set[str]]) -> tuple[dict[str, float], float]:
-    df: dict[str, int] = {}
-    for toks in tokens_by_test.values():
-        for token in toks:
-            df[token] = df.get(token, 0) + 1
-    count = len(tokens_by_test)
-    idf = {token: math.log(1 + count / (1 + freq)) for token, freq in df.items()}
-    return idf, math.log(1 + count)
+class SuggestionIndex:
+    def __init__(self, ids):
+        self.words = {tid: test_tokens(tid) for tid in ids}
+        self.by_token = {}
+        for tid, words in self.words.items():
+            for word in words:
+                self.by_token.setdefault(word, []).append(tid)
+        count = len(self.words)
+        self.idf = {word: math.log(1 + count / (1 + len(nodes))) for word, nodes in self.by_token.items()}
+        self.unseen = math.log(1 + count)
+
+    def candidates(self, words):
+        matches = set()
+        for word in words:
+            matches.update(self.by_token.get(word, ()))
+        return matches
 
 
 def _weight(toks: set[str], idf: dict[str, float], unseen: float) -> float:
@@ -141,33 +150,40 @@ def identity(node: str) -> str:
     return base.split('::')[-1] + bracket + params
 
 
-def collection_index(ids):
-    by_name = {}
-    for node in sorted(set(ids)):
-        by_name.setdefault(identity(node), []).append(node)
-    return by_name
+class Collection:
+    def __init__(self, ids):
+        self.known = dict.fromkeys(ids)
+
+    @cached_property
+    def by_name(self):
+        by_name = {}
+        for node in sorted(self.known):
+            by_name.setdefault(identity(node), []).append(node)
+        return by_name
+
+    @cached_property
+    def suggestions(self):
+        return SuggestionIndex(self.known)
+
+    def resolve(self, link):
+        if link in self.known:
+            return link
+        if '::' not in link.partition('[')[0]:
+            candidates = self.by_name.get(link, [])
+            if len(candidates) == 1:
+                return candidates[0]
+        return None
 
 
-def resolve(link, known, by_name):
-    if link in known:
-        return link
-    candidates = by_name.get(link, [])
-    if '::' not in link.partition('[')[0] and len(candidates) == 1:
-        return candidates[0]
-    return None
-
-
-def suggestions_for(spec, ids: list[str], threshold: float, include_linked: bool, top: int):
-    tokens_by_test = {tid: test_tokens(tid) for tid in ids}
-    idf, unseen = build_idf(tokens_by_test)
-    by_name = collection_index(ids)
+def suggestions_for(spec, ids: list[str] | Collection, threshold: float, include_linked: bool, top: int):
+    collection = ids if isinstance(ids, Collection) else Collection(ids)
     rows = {}
     for beh in spec.data.get("behaviours") or []:
         if not isinstance(beh, dict) or not beh.get("id"):
             continue
         bid = str(beh["id"])
         declared = [str(t) for t in _as_list(beh.get("tests"))]
-        resolved = {t: resolve(t, tokens_by_test, by_name) for t in declared}
+        resolved = {t: collection.resolve(t) for t in declared}
         valid = [t for t in declared if resolved[t]]
         stale = [t for t in declared if not resolved[t]]
         if valid and not include_linked and not stale:
@@ -180,19 +196,21 @@ def suggestions_for(spec, ids: list[str], threshold: float, include_linked: bool
         ref_symbols = {str(r['symbol']).split('.')[-1] for r in refs if r.get('symbol')}
         beh_tokens = tokens(str(beh.get("title") or "")) | tokens(str(beh.get("rule") or ""))
         scored, reasons = [], {}
-        for tid, words in tokens_by_test.items():
-            if tid in linked or not words.intersection(beh_tokens):
+        index = collection.suggestions
+        for tid in index.candidates(beh_tokens):
+            if tid in linked:
                 continue
-            score = overlap(beh_tokens, words, idf, unseen)
+            words = index.words[tid]
+            score = overlap(beh_tokens, words, index.idf, index.unseen)
             if score < threshold:
                 continue
             path = tid.partition('::')[0]
             hints = []
             if path in ref_paths:
                 hints.append('ref path')
-            if Path(path).stem.removeprefix('test_') in ref_modules:
+            if ref_modules and Path(path).stem.removeprefix('test_') in ref_modules:
                 hints.append('ref module')
-            if identity(tid).partition('[')[0] in ref_symbols:
+            if ref_symbols and identity(tid).partition('[')[0] in ref_symbols:
                 hints.append('ref symbol')
             if path in modules:
                 hints.append('linked module')
@@ -216,15 +234,14 @@ def suggestions_for(spec, ids: list[str], threshold: float, include_linked: bool
     return rows
 
 
-def check(spec, ids: list[str]) -> tuple[list[dict], list[dict]]:
-    known = set(ids)
-    by_name = collection_index(ids)
+def check(spec, ids: list[str] | Collection) -> tuple[list[dict], list[dict]]:
+    collection = ids if isinstance(ids, Collection) else Collection(ids)
     stale, moved = [], []
     for bid, links in declared_links(spec).items():
         for link in links:
-            if resolve(link, known, by_name):
+            if collection.resolve(link):
                 continue
-            candidates = by_name.get(identity(link), [])
+            candidates = collection.by_name.get(identity(link), [])
             other = candidates[0] if len(candidates) == 1 else None
             (moved if other else stale).append({'behaviour': bid, 'declared': link, 'found': other,
                                                'candidates': candidates})
@@ -300,14 +317,14 @@ def main() -> int:
         print('  pass --collect "pytest --collect-only -q" (or the repo equivalent)', file=sys.stderr)
         return 2
 
-    stale, moved = check(spec, ids)
-    known, by_name = set(ids), collection_index(ids)
-    linked_all = {resolve(link, known, by_name) for links in declared_links(spec).values() for link in links}
+    collection = Collection(ids)
+    stale, moved = check(spec, collection)
+    linked_all = {collection.resolve(link) for links in declared_links(spec).values() for link in links}
     unlinked = [tid for tid in ids if tid not in linked_all]
     groups = {}
     for tid in unlinked:
         groups.setdefault(tid.partition('::')[0], []).append(tid)
-    rows = suggestions_for(spec, ids, args.threshold, args.all, args.top)
+    rows = suggestions_for(spec, collection, args.threshold, args.all, args.top)
     link_style = str(spec.data.get("link_style") or "explicit")
 
     if args.json:
