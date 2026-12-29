@@ -175,12 +175,22 @@ def review(path: Path, argv: list[str], latest: Path | None) -> int:
     data = spec.data
     if data.get('kind', 'behaviour') != 'behaviour':
         raise SpecError('review requires a behaviour spec')
-    errors = [e['message'] for e in validate(data, spec.root).errors]
+    report = review_report(spec, validate(data, spec.root), args.base, latest)
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        print_review(report)
+    return 0 if review_ok(report) else 1
+
+
+def review_report(spec, validation, comparison=None, latest=None) -> dict:
+    data = spec.data
+    errors = [e['message'] for e in validation.errors]
     report = {'approval': approval_state(data), 'fingerprint': approval_key(data), 'errors': errors}
     if not errors:
         report['pending_on_approval'] = [b['id'] for b in data['behaviours'] if b.get('status') == 'proposed']
     if data.get('delta_of'):
-        if args.base:
+        if comparison:
             raise SpecError('delta review uses the sibling spec.yaml, not --base')
         if not errors:
             base, candidate = delta_preview(spec, errors)
@@ -191,30 +201,37 @@ def review(path: Path, argv: list[str], latest: Path | None) -> int:
             if candidate:
                 report['fold'] = {'behaviours': len(candidate['behaviours']), 'candidate': candidate}
                 report['impact'] = impact(base.data, candidate)
-    elif not errors and (args.base or latest):
-        base = load_spec(args.base or latest)
+    elif not errors and (comparison or latest):
+        path = comparison or latest
+        base = spec if path.resolve() == spec.path else load_spec(path)
         if base.data.get('spec') != data.get('spec'):
             errors.append('comparison base belongs to another capability')
         else:
             report['impact'] = impact(base.data, data)
-    if args.json:
-        print(json.dumps(report, indent=2, ensure_ascii=False))
-    else:
-        print(f"approval {report['approval']} · review fingerprint: {report['fingerprint']}")
-        if report.get('pending_on_approval'):
-            print('  on human approval, set status to pending:', ', '.join(report['pending_on_approval']))
-        if 'base_fingerprint' in report:
-            print('base_fingerprint:', report['base_fingerprint'])
-        if 'fold' in report:
-            print(f"fold preview: {report['fold']['behaviours']} behaviours (no files changed)")
-        if 'impact' in report:
-            details = report['impact']
-            for bid, kinds in details['changes'].items():
-                print(f"  {bid}: {', '.join(kinds)}")
-            for key in ('shared', 'dependents', 'tests', 'refs'):
-                if details[key]:
-                    print(f"  {key}: {', '.join(details[key])}")
-            print('  contract changed:', 'yes' if details['requires_review'] else 'no')
-        for error in errors:
+    return report
+
+
+def review_ok(report):
+    return not report['errors'] and report['approval'] != 'stale'
+
+
+def print_review(report, *, preview=False, show_errors=True):
+    print(f"approval {report['approval']} · review fingerprint: {report['fingerprint']}")
+    if report.get('pending_on_approval'):
+        print('  on human approval, set status to pending:', ', '.join(report['pending_on_approval']))
+    if 'base_fingerprint' in report:
+        print('base_fingerprint:', report['base_fingerprint'])
+    if 'fold' in report:
+        note = 'no YAML changed' if preview else 'no files changed'
+        print(f"fold preview: {report['fold']['behaviours']} behaviours ({note})")
+    if 'impact' in report:
+        details = report['impact']
+        for bid, kinds in details['changes'].items():
+            print(f"  {bid}: {', '.join(kinds)}")
+        for key in ('shared', 'dependents', 'tests', 'refs'):
+            if details[key]:
+                print(f"  {key}: {', '.join(details[key])}")
+        print('  contract changed:', 'yes' if details['requires_review'] else 'no')
+    if show_errors:
+        for error in report['errors']:
             print('! ' + error)
-    return 1 if errors or report['approval'] == 'stale' else 0

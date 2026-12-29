@@ -71,10 +71,6 @@ def main(session: SpecSession | None = None) -> int:
         return 2
 
     report = session.validate(check_refs=not args.no_refs)
-    results = load_results(args.results)
-    if not args.results:
-        name = 'checks.json' if spec.data.get('kind') == 'refactor' else 'results.json'
-        results = read_results(artifact(spec.path, name))
     diff = None
     if args.diff:
         from spec_model import parse_yaml
@@ -85,27 +81,37 @@ def main(session: SpecSession | None = None) -> int:
             # a delta only carries what changes; the untouched behaviours are not "removed"
             diff["removed"] = []
 
-    payload = build_payload(spec, report, results=results, diff=diff, check_refs=not args.no_refs)
+    output = write_graph(spec, report, out=args.out, results_path=args.results, diff=diff, check_refs=not args.no_refs)
+    if args.json:
+        print(json.dumps(output, ensure_ascii=False))
+    elif not args.quiet:
+        print(output['uri'])
+        if report.errors:
+            print(f"  ! {len(report.errors)} lint error(s) — the graph shows them, but fix the spec first")
+        if diff:
+            print(f"  diff: +{len(diff['added'])} ~{len(diff['changed'])} -{len(diff['removed'])} behaviours")
+    return 0 if report.ok else 1
+
+
+def write_graph(spec, report, *, out=None, results_path=None, diff=None, check_refs=True) -> dict:
+    if results_path:
+        results = load_results(results_path)
+    else:
+        name = 'checks.json' if spec.data.get('kind') == 'refactor' else 'results.json'
+        results = read_results(artifact(spec.path, name))
+    payload = build_payload(spec, report, results=results, diff=diff, check_refs=check_refs)
     payload["rendered"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
     title = str(payload.get("title") or payload.get("spec") or "spec")
     html = TEMPLATE.replace("__TITLE__", title.replace("&", "&amp;").replace("<", "&lt;"))
     html = html.replace("__DATA__", dump_payload(payload))
 
-    out = Path(args.out) if args.out else artifact(spec.path, 'graph.html')
+    out = Path(out) if out else artifact(spec.path, 'graph.html')
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
 
-    if args.json:
-        print(json.dumps({'uri': out.resolve().as_uri(), 'counts': payload['counts'],
-                          'lint': payload['report'], 'diff': payload['diff']}, ensure_ascii=False))
-    elif not args.quiet:
-        print(out.resolve().as_uri())
-        if report.errors:
-            print(f"  ! {len(report.errors)} lint error(s) — the graph shows them, but fix the spec first")
-        if diff:
-            print(f"  diff: +{len(diff['added'])} ~{len(diff['changed'])} -{len(diff['removed'])} behaviours")
-    return 0 if report.ok else 1
+    return {'uri': out.resolve().as_uri(), 'counts': payload['counts'],
+            'lint': payload['report'], 'diff': payload['diff']}
 
 
 TEMPLATE = r"""<!DOCTYPE html>

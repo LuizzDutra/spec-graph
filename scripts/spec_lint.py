@@ -39,7 +39,15 @@ def main(session: SpecSession | None = None) -> int:
             print(f"✗ {exc}", file=sys.stderr)
         return 2
 
-    base = session.validate(check_refs=not args.no_refs)
+    payload = lint_report(spec, session.validate(check_refs=not args.no_refs))
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print_lint(spec, payload)
+    return 0 if payload['ok'] else 1
+
+
+def lint_report(spec, base) -> dict:
     report = replace(base, warnings=base.warnings.copy(), stats=base.stats.copy())
     if spec.data.get('kind', 'behaviour') == 'behaviour':
         state = approval_state(spec.data)
@@ -58,18 +66,16 @@ def main(session: SpecSession | None = None) -> int:
                 "git",
             )
     report.stats['warnings'] = len(report.warnings)
-    payload = report.as_dict()
-    payload["git"] = git
+    return {**report.as_dict(), 'git': git}
 
-    if args.json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return 0 if report.ok else 1
 
+def print_lint(spec, payload, *, summary=True):
+    git = payload['git']
     head = f"{spec.data.get('spec', '?')}  v{spec.data.get('version', '?')}  [{spec.data.get('status', '?')}]"
     print(head)
     print(f"  root     {spec.root}")
     print(f"  spec     {spec.path}")
-    stats = report.stats
+    stats = payload['stats']
     if stats.get("kind") == "refactor":
         print(
             "  content  "
@@ -108,17 +114,20 @@ def main(session: SpecSession | None = None) -> int:
     else:
         print("  git      not a git repository")
     print()
-    for item in report.errors:
+    for item in payload['errors']:
         where = f" ({item['path']})" if item.get("path") else ""
         print(f"  ✗ {item['message']}{where}")
-    for item in report.warnings:
+    for item in payload['warnings']:
         where = f" ({item['path']})" if item.get("path") else ""
         print(f"  ! {item['message']}{where}")
-    if report.ok and not report.warnings:
+    if payload['ok'] and not payload['warnings']:
         print("  ✓ no problems found")
     print()
-    print(f"RESULT: {'PASS' if report.ok else 'FAIL'} — {len(report.errors)} error(s), {len(report.warnings)} warning(s)")
-    return 0 if report.ok else 1
+    counts = f"{len(payload['errors'])} error(s), {len(payload['warnings'])} warning(s)"
+    if summary:
+        print(f"RESULT: {'PASS' if payload['ok'] else 'FAIL'} — {counts}")
+    else:
+        print(f'Lint: {counts}')
 
 
 if __name__ == "__main__":

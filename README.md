@@ -80,21 +80,24 @@ behaviours:
 ```
 
 ```bash
-specg lint
-specg render
+specg preview
 ```
 
-Open the printed `file:///` URL in your browser. Look for **Pending → Cancelled**, then select the transition to inspect the rule and scenario. `tests: []` means there's no test evidence yet. `specg lint --json` lists uncovered behaviours, transitions and flow steps in `stats.coverage`. These counts describe links, not passing tests. Lint warnings flag possible contradictions for review without changing the YAML.
+`preview` runs lint, review and graph generation in one process. It prints the review fingerprint and ends with a `file:///` URL. Open that URL in your browser. Look for **Pending → Cancelled**, then select the transition to inspect the rule and scenario. `tests: []` means there's no test evidence yet. `specg lint --json` lists uncovered behaviours, transitions and flow steps in `stats.coverage`. These counts describe links, not passing tests. Lint warnings flag possible contradictions for review without changing the YAML.
 
 The CLI finds a single spec automatically. If your project has several, pass the path after the command:
 
 ```bash
-specg render .specs/order-cancellation/spec.yaml
+specg preview .specs/order-cancellation/spec.yaml
 ```
+
+Use `--base previous.yaml` to compare requirements against a specific version instead of the latest snapshot. This changes the review report, not graph highlighting. Deltas use their sibling `spec.yaml` and write their own HTML. Refactor plans display saved checks without running them. Neither accepts `--base`.
+
+`specg preview --json` returns one object with `ok`, `lint`, `review` (null for refactor plans) and `render`. Read the graph URL from `render.uri`. Exit **0** means the preview passed, not that anyone approved the spec or ran the tests. Exit **1** means the graph was written but lint or review found a problem. Exit **2** indicates a setup error; check stderr rather than relying on an old graph. `lint`, `review` and `render` remain available separately.
 
 ## From review to passing tests
 
-1. **Review the proposal.** Resolve open questions, such as the shipped-order case, in the YAML. Run `specg review` and render again. After the human approves that version, set top-level `status: approved` and copy the reviewed fingerprint into `approval: sha256-…`. In the same edit change only `proposed` behaviours to `pending` (accepted, not yet built). `specg review` lists their IDs. Keep unchanged pending and implemented behaviours as they are. Older behaviour-level `approved` values remain valid. The command never approves or edits the file.
+1. **Review the proposal.** Resolve open questions, such as the shipped-order case, in the YAML. Run `specg preview` again. After the human approves that version, set top-level `status: approved` and copy the reviewed fingerprint into `approval: sha256-…`. In the same edit change only `proposed` behaviours to `pending` (accepted, not yet built). `specg review` lists their IDs. Keep unchanged pending and implemented behaviours as they are. Older behaviour-level `approved` values remain valid. The command never approves or edits the file.
 2. **Plan one behaviour at a time.** Run `specg plan`, then `specg next --brief` and `specg start S-1` for the first step.
 3. **Link a real test.** Write a failing test, add its ID to the behaviour's `tests` list and implement the rule. Set the behaviour's status to `implemented`. That label alone does not prove the test passed.
 4. **Verify and close.** Run `specg verify` to map JUnit XML results back to the graph. `specg done S-1` requires an implemented behaviour with passing test evidence. During development, `verify` can exit 1 because later behaviours are still untested. For final verification, the suite and every behaviour must pass; skipped or absent linked tests count as missing evidence.

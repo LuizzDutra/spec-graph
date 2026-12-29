@@ -16,7 +16,7 @@ ASSUMPTIONS
 → Correct these now, or I will proceed with them.
 ```
 
-Write `status: proposed` and `approval: pending`, lint, run `specg review`, render, share the printed `file:///` URI on its own line and stop with a short block. Keep the fingerprint with the review. Only after explicit approval of that contract, record the reviewed fingerprint and top-level `status: approved` in the YAML. In that edit set each `proposed` behaviour listed by `review` to `pending`. Preserve all other statuses. Re-run `review` to confirm `current` and no proposals left to promote.
+Write `status: proposed` and `approval: pending`, then run `specg preview` to lint, review and render in one pass. Resolve any reported errors before requesting approval. Share the printed `file:///` URI on its own line and stop with a short block. Keep the fingerprint with the review. Only after explicit approval of that contract, record the reviewed fingerprint and top-level `status: approved` in the YAML. In that edit set each `proposed` behaviour listed by `review` to `pending`. Preserve all other statuses. Re-run `review` to confirm `current` and no proposals left to promote.
 
 ```
 order-lifecycle · machine tier · 9 behaviours · 14 scenarios
@@ -40,7 +40,7 @@ The user pastes a spec, a ticket, a `.feature` file, or a half-written YAML.
 1. Extract every behaviour you can. Keep their words where they are precise.
 2. For anything the source leaves implicit, **choose the conservative reading and label it**. Never silently widen scope.
 3. Emit the normalised file with `status: proposed` plus the two blocks below.
-4. Render, preview, stop. The gate is explicit approval, not silence.
+4. Run `specg preview`, share the graph and stop. The gate is explicit approval, not silence.
 
 ```
 ASSUMPTIONS I HAD TO MAKE
@@ -75,7 +75,7 @@ Use this for draft feedback or corrections to an approved spec. For a change to 
 2. **Preserve the baseline.** Snapshot a draft to a scratch file before editing: untracked files produce no `git diff`. Archive before changing approved behaviour.
 3. **Apply related answers together.** Follow “Review etiquette in chat” below. Anchor patch hunks on behaviour ids, not repeated `tests:` lines. Bump `version` once per coordinated correction, including drafts.
 4. **Check the whole behaviour.** If visibility changes from persistent to once-only, change `WHILE` to `WHEN`, re-derive every sibling scenario and record the mechanism in context (e.g. first render consumes the message). Lint cannot detect a stale but valid `then`. Fix any sibling invalidated by an approved change in the same bump and name it in the reply.
-5. **Set status by scope**, then lint, render and share the preview again.
+5. **Set status by scope**, then run `specg preview` and share the graph again.
 
 | Scope | Status | Review handoff |
 |---|---|---|
@@ -178,7 +178,7 @@ A refactor gets a plan, not scenarios. Start from the **target structure**, not 
 2. **List the invariants**: public API, error types, the suite that must stay green. Cite them; if a regression would be caught by tests, name those tests.
 3. **Write the checks first.** If you cannot express the goal as a check, the goal is not finished being thought through.
 4. **Break the work into steps** that end in a checkable state, and order them with `depends_on`. Each step names the files it touches.
-5. **Lint, render, show the plan, stop.** Then move one step at a time: `status: doing` → change code → `spec_checks.py` → green → `status: done`.
+5. **Run `specg preview <plan>`, show the plan, stop.** This displays saved checks without executing them. Then move one step at a time: `status: doing` → change code → `spec_checks.py` → green → `status: done`.
 
 Rules that hold for every plan:
 

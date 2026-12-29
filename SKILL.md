@@ -10,7 +10,7 @@ metadata:
 
 **`spec.yaml` is the source of truth.** Generate the graph, test skeletons and evidence mapping from that file, never from chat prose.
 
-Draft → lint → render → **stop for human review** → implement and verify one behaviour at a time → archive.
+Draft → `specg preview` (lint, review, render) → **stop for human review** → implement and verify one behaviour at a time → archive.
 
 ## When to use
 
@@ -38,7 +38,7 @@ One row per mode; the exact wording, the ASSUMPTIONS/OPEN QUESTIONS blocks and t
 
 | mode | what you do | the gate |
 |---|---|---|
-| **propose** | discover the repo, state assumptions, write `spec.yaml` as `proposed`, lint, render, preview | stop. Approval comes in a later message |
+| **propose** | discover the repo, state assumptions, write `spec.yaml` as `proposed`, run `specg preview` | stop. Approval comes in a later message |
 | **ingest** | normalise a spec the user handed over without changing intent; label every inference | stop. An ingested spec is not an approved spec |
 | **amend** | delta spec for shipped behaviour: only the affected subgraph, own HTML, `--diff` for rings | stop. Fold into the main spec only after it ships |
 | **implement** | one behaviour per red-green cycle: skeleton → real test → link → minimal code, step by step with `specg plan` / `next` / `done` | the suite green, per behaviour |
@@ -73,9 +73,7 @@ Set `SKILL` to the absolute directory containing this file. Run from the target 
 ```sh
 python "$SKILL/scripts/specg.py" new order-lifecycle
 # Fill in .specs/order-lifecycle/spec.yaml as proposed.
-python "$SKILL/scripts/specg.py" lint
-python "$SKILL/scripts/specg.py" review
-python "$SKILL/scripts/specg.py" render
+python "$SKILL/scripts/specg.py" preview
 ```
 
 Share the exact `file:///` URI on its own line, preserving URL encoding. Ask open questions and **stop**. Answers clarify the draft; only explicit approval starts implementation.
@@ -146,6 +144,7 @@ the normal case; anything after the command is forwarded to the underlying scrip
 |---|---|
 | `specg new <capability> [--tier …]` | scaffold from `templates/spec.spec.yaml`; `micro`/`standard` drop the lifecycle block |
 | `specg status [spec \| --all] [--json]` | lint, approval, progress, evidence and history for one spec or the whole repository |
+| `specg preview [spec] [--base file] [--json]` | lint, review and write the graph in one pass. JSON: `ok`, `lint`, `review`, `render.uri`. Deltas use the sibling base; refactor plans show saved checks with `review: null`. Neither accepts `--base`. |
 | `specg lint [spec] [--json]` | schema, wiring, refs, git state, declared coverage gaps and advisory consistency checks |
 | `specg review [spec] [--base file] [--json]` | read-only approval fingerprint and impact since the last snapshot or chosen base; deltas preview the fold into sibling `spec.yaml` |
 | `specg render [spec] [--json]` | writes HTML; JSON reports the URI, counts, lint and diff. Invalid specs still render with a banner |
@@ -165,6 +164,7 @@ Exit codes, because "it printed something" is not a result:
 
 | script | 0 | 1 | 2 |
 |---|---|---|---|
+| `specg preview` | graph written, lint and applicable review clean (not approval) | graph written with lint or review issues | discovery, input, comparison setup or usage error |
 | `spec_lint.py` | no errors (warnings are fine) | schema, ref or wiring error | — |
 | `spec_render.py` | written, lint clean | written **with a red banner** — lint failed, not evidence | — |
 | `spec_text.py` | printed, lint clean | printed **with a red banner** — lint failed, not evidence | the spec does not load |

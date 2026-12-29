@@ -3,6 +3,7 @@
 
     specg new order-lifecycle            scaffold .specs/order-lifecycle/spec.yaml
     specg status [spec | --all] [--json] lint, behaviours, plan, history, evidence
+    specg preview [spec] [--base file] [--json]  lint, review and write the graph in one pass
     specg review [spec] [--base file]    approval fingerprint, impact and read-only delta preview
     specg lint [spec]                    schema, ids, wiring, file refs
     specg render [spec]                  draw graph.html (prints the file URI)
@@ -43,7 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 SCRIPTS = Path(__file__).resolve().parent
 TEMPLATE = SCRIPTS.parent / "templates" / "spec.spec.yaml"
 COMMANDS = (
-    "new", "status", "review", "lint", "render", "view", "verify", "link", "test", "checks",
+    "new", "status", "preview", "review", "lint", "render", "view", "verify", "link", "test", "checks",
     "plan", "next", "brief", "start", "done", "block",
     "archive", "list", "history", "show", "restore", "diff",
 )
@@ -120,7 +121,7 @@ def scaffold(rest: list[str]) -> int:
     rel = target.relative_to(Path.cwd())
     print(f"✓ {rel}  (tier {args.tier})")
     print("  replace every value: behaviours, scenarios, refs, repo.commands.test")
-    print(f"  next:  specg lint {rel}   ·   specg render {rel}")
+    print(f"  next:  specg preview {rel}")
     return 0
 
 
@@ -246,6 +247,50 @@ def print_status(data: dict) -> None:
         print("  history   none — run: specg archive --note '...'")
 
 
+def latest_snapshot(path: Path) -> Path | None:
+    import spec_archive
+
+    snapshots = spec_archive.snapshots(path)
+    return snapshots[-1][0] / 'spec.yaml' if snapshots else None
+
+
+def preview(rest: list[str]) -> int:
+    import spec_lint
+    import spec_render
+    import spec_review
+    from spec_model import SpecError, SpecSession
+
+    parser = argparse.ArgumentParser(prog='specg preview', description='Lint, review and write the graph in one pass.')
+    parser.add_argument('spec', nargs='?', type=Path)
+    parser.add_argument('--base', type=Path, help='compare against this spec instead of the latest snapshot')
+    parser.add_argument('--json', action='store_true', help='emit one object with lint, review and render results')
+    args = parser.parse_args(rest)
+    session = SpecSession()
+    spec = session.load(args.spec or discover(), None)
+    refactor = spec.data.get('kind') == 'refactor'
+    if args.base and refactor:
+        raise SpecError('--base is not supported for refactor plans')
+    validation = session.validate()
+    lint = spec_lint.lint_report(spec, validation)
+    review = None
+    if not refactor:
+        latest = None if args.base or spec.data.get('delta_of') else latest_snapshot(spec.path)
+        review = spec_review.review_report(spec, validation, args.base, latest)
+    render = spec_render.write_graph(spec, validation)
+    ok = lint['ok'] and (review is None or spec_review.review_ok(review))
+    if args.json:
+        print(json.dumps({'ok': ok, 'lint': lint, 'review': review, 'render': render}, ensure_ascii=False))
+    else:
+        spec_lint.print_lint(spec, lint, summary=False)
+        if review is None:
+            print('Behaviour review not applicable to refactor plans; showing saved checks only.')
+        else:
+            spec_review.print_review(review, preview=True, show_errors=lint['ok'])
+        print('RESULT: PASS' if ok else 'RESULT: FAIL — graph written for review only')
+        print(render['uri'])
+    return 0 if ok else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="specg",
@@ -264,6 +309,11 @@ def main() -> int:
     try:
         if args.command == "status":
             return status(rest)
+        if args.command == 'preview':
+            try:
+                return preview(rest)
+            except (OSError, UnicodeError) as exc:
+                raise SpecError(str(exc)) from exc
         if args.command in ("archive", "list", "history", "show", "restore", "diff"):
             spec_path, rest = take_spec(rest)
             return call('spec_archive', [(args.command if args.command != "history" else "list"), str(spec_path)] + rest)
@@ -273,12 +323,9 @@ def main() -> int:
 
         spec_path, rest = take_spec(rest)
         if args.command == 'review':
-            import spec_archive
             import spec_review
 
-            snapshots = spec_archive.snapshots(spec_path)
-            latest = snapshots[-1][0] / 'spec.yaml' if snapshots else None
-            return spec_review.review(spec_path, rest, latest)
+            return spec_review.review(spec_path, rest, latest_snapshot(spec_path))
         if args.command == "render" and '--json' not in rest:
             from spec_model import SpecSession
 
