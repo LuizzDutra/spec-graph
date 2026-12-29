@@ -11,16 +11,17 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from spec_lifecycle import artifact  # noqa: E402
-from spec_model import SpecError, git_states, load_spec, validate  # noqa: E402
+from spec_model import SpecError, SpecSession, git_states  # noqa: E402
 from spec_review import approval_state  # noqa: E402
 
 
-def main() -> int:
+def main(session: SpecSession | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("spec", help="path to spec.yaml")
     parser.add_argument("--repo", help="repository root (default: discovered from the spec path)")
@@ -28,8 +29,9 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args()
 
+    session = session or SpecSession()
     try:
-        spec = load_spec(args.spec, args.repo)
+        spec = session.load(args.spec, args.repo)
     except SpecError as exc:
         if args.json:
             print(json.dumps({"ok": False, "errors": [{"message": str(exc)}], "warnings": []}, indent=2))
@@ -37,7 +39,8 @@ def main() -> int:
             print(f"✗ {exc}", file=sys.stderr)
         return 2
 
-    report = validate(spec.data, spec.root, check_refs=not args.no_refs)
+    base = session.validate(check_refs=not args.no_refs)
+    report = replace(base, warnings=base.warnings.copy(), stats=base.stats.copy())
     if spec.data.get('kind', 'behaviour') == 'behaviour':
         state = approval_state(spec.data)
         if state in ('unrecorded', 'stale'):

@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from spec_lifecycle import artifact, read_results  # noqa: E402
-from spec_model import SpecError, build_payload, dump_payload, load_spec, validate  # noqa: E402
+from spec_model import SpecError, SpecSession, build_payload, dump_payload  # noqa: E402
 
 
 def load_results(path: str | None) -> dict | None:
@@ -51,7 +51,7 @@ def diff_specs(old_data: dict, new_data: dict) -> dict:
             'changed': changed, 'fields': fields}
 
 
-def main() -> int:
+def main(session: SpecSession | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("spec", help="path to spec.yaml")
     parser.add_argument("--repo", help="repository root (default: discovered)")
@@ -63,13 +63,14 @@ def main() -> int:
     parser.add_argument('--json', action='store_true', help='print the graph URI, counts, lint and diff as JSON')
     args = parser.parse_args()
 
+    session = session or SpecSession()
     try:
-        spec = load_spec(args.spec, args.repo)
+        spec = session.load(args.spec, args.repo)
     except SpecError as exc:
         print(f"✗ {exc}", file=sys.stderr)
         return 2
 
-    report = validate(spec.data, spec.root, check_refs=not args.no_refs)
+    report = session.validate(check_refs=not args.no_refs)
     results = load_results(args.results)
     if not args.results:
         name = 'checks.json' if spec.data.get('kind') == 'refactor' else 'results.json'

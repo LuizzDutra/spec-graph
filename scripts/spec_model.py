@@ -434,11 +434,14 @@ def load_spec(path: str | Path, repo: str | Path | None = None) -> Spec:
     data = parse_yaml(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise SpecError("the top level of a spec must be a mapping", path=str(path))
-    root = Path(repo).resolve() if repo else find_repo_root(path)
-    declared = (data.get("repo") or {}).get("root")
-    if declared and not repo:
-        root = (path.parent / str(declared)).resolve()
-    return Spec(data=data, path=path, root=root)
+    return Spec(data=data, path=path, root=_spec_root(path, data, repo))
+
+
+def _spec_root(path: Path, data: dict, repo: str | Path | None) -> Path:
+    if repo:
+        return Path(repo).resolve()
+    declared = (data.get('repo') or {}).get('root')
+    return (path.parent / str(declared)).resolve() if declared else find_repo_root(path)
 
 
 # --------------------------------------------------------------------------- #
@@ -459,11 +462,35 @@ SC_ID = re.compile(r"^SC-\d{3}$")
 KIND_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
+class ReferenceChecks:
+    def __init__(self):
+        self._files = {}
+        self._outcomes = {}
+
+    def check(self, root: Path, ref: dict) -> tuple[bool, str]:
+        key = (root, str(ref.get('path') or ''), str(ref.get('symbol') or ''))
+        if key not in self._outcomes:
+            self._outcomes[key] = _ref_exists(root, ref, self._files)
+        return self._outcomes[key]
+
+    def status(self, root: Path | None, ref: dict, check_refs: bool) -> dict:
+        out = dict(ref)
+        if not check_refs or root is None:
+            out['ok'] = None
+            return out
+        exists, why = self.check(root, ref)
+        out['ok'] = exists
+        if not exists:
+            out['why'] = why
+        return out
+
+
 @dataclass
 class Report:
     errors: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
     stats: dict = field(default_factory=dict)
+    refs: ReferenceChecks = field(default_factory=ReferenceChecks, repr=False, compare=False)
 
     @property
     def ok(self) -> bool:
@@ -484,6 +511,33 @@ class Report:
         }
 
 
+class SpecSession:
+    def __init__(self):
+        self._spec = None
+        self._repo = None
+        self._report = None
+        self._check_refs = None
+
+    def load(self, path: str, repo: str | None) -> Spec:
+        if self._spec is None:
+            self._spec = load_spec(path, repo)
+        elif self._spec.path != Path(path).resolve():
+            raise ValueError('a spec session is limited to one input file')
+        elif repo != self._repo:
+            root = _spec_root(self._spec.path, self._spec.data, repo)
+            if root != self._spec.root:
+                self._spec = Spec(self._spec.data, self._spec.path, root)
+                self._report = None
+        self._repo = repo
+        return self._spec
+
+    def validate(self, check_refs: bool = True) -> Report:
+        if self._report is None or self._check_refs != check_refs:
+            self._report = validate(self._spec.data, self._spec.root, check_refs=check_refs)
+            self._check_refs = check_refs
+        return self._report
+
+
 def _as_list(value) -> list:
     if value is None:
         return []
@@ -492,7 +546,7 @@ def _as_list(value) -> list:
     return [value]
 
 
-def _ref_exists(root: Path, ref: dict) -> tuple[bool, str]:
+def _ref_exists(root: Path, ref: dict, files: dict) -> tuple[bool, str]:
     raw = ref.get("path")
     if not raw:
         return False, "ref without a path"
@@ -505,10 +559,14 @@ def _ref_exists(root: Path, ref: dict) -> tuple[bool, str]:
         return False, f"ref path does not exist: {raw}"
     symbol = ref.get("symbol")
     if symbol:
-        try:
-            text = target.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            return False, f"cannot read {raw}: {exc}"
+        if target not in files:
+            try:
+                files[target] = (target.read_text(encoding='utf-8', errors='replace'), None)
+            except OSError as exc:
+                files[target] = (None, str(exc))
+        text, error = files[target]
+        if error is not None:
+            return False, f"cannot read {raw}: {error}"
         symbol = str(symbol).strip()
         # Accept `pkg.Class.method`, `Class::method` and plain names; the last
         # dotted segment is what actually appears in source.
@@ -763,7 +821,7 @@ def validate(spec: dict, root: Path | None = None, check_refs: bool = True) -> R
                 report.add_error(f"{bid} has a malformed ref (expected a mapping)", where)
                 continue
             if check_refs and root is not None:
-                exists, why = _ref_exists(root, ref)
+                exists, why = report.refs.check(root, ref)
                 if not exists:
                     report.add_error(f"{bid}: {why}", where)
 
@@ -810,7 +868,7 @@ def validate(spec: dict, root: Path | None = None, check_refs: bool = True) -> R
                 report.add_error(f"context {item['id']} needs a note", f"{section}.{item['id']}")
             for ref in _as_list(item.get("refs")):
                 if check_refs and root is not None:
-                    exists, why = _ref_exists(root, ref)
+                    exists, why = report.refs.check(root, ref)
                     if not exists:
                         report.add_error(f"{item['id']}: {why}", f"{section}.{item['id']}")
 
@@ -834,18 +892,6 @@ def validate(spec: dict, root: Path | None = None, check_refs: bool = True) -> R
 # --------------------------------------------------------------------------- #
 # Payload for the renderer
 # --------------------------------------------------------------------------- #
-
-
-def _ref_status(root: Path | None, ref: dict, check_refs: bool) -> dict:
-    out = dict(ref)
-    if not check_refs or root is None:
-        out["ok"] = None
-        return out
-    exists, why = _ref_exists(root, ref)
-    out["ok"] = exists
-    if not exists:
-        out["why"] = why
-    return out
 
 
 def evidence_reason(row: dict, stale: bool) -> str:
@@ -942,7 +988,7 @@ def build_payload(
                     "event": str(tr.get("event") or ""),
                     "guard": str(tr.get("guard") or ""),
                     "effect": str(tr.get("effect") or ""),
-                    "refs": [_ref_status(root, r, check_refs) for r in _as_list(tr.get("refs")) if isinstance(r, dict)],
+                    "refs": [report.refs.status(root, r, check_refs) for r in _as_list(tr.get("refs")) if isinstance(r, dict)],
                     "behaviours": [
                         str(b["id"]) for b in behaviours if isinstance(b, dict) and b.get("transition") == tr.get("id")
                     ],
@@ -990,7 +1036,7 @@ def build_payload(
                     for sc in _as_list(beh.get("scenarios"))
                     if isinstance(sc, dict)
                 ],
-                "refs": [_ref_status(root, r, check_refs) for r in _as_list(beh.get("refs")) if isinstance(r, dict)],
+                "refs": [report.refs.status(root, r, check_refs) for r in _as_list(beh.get("refs")) if isinstance(r, dict)],
                 "tests": [str(t) for t in _as_list(beh.get("tests"))],
                 "result": status,
                 "results": tests_detail,
@@ -1007,7 +1053,7 @@ def build_payload(
                 {
                     "id": str(item["id"]),
                     "rule": item.get("rule") or "",
-                    "refs": [_ref_status(root, r, check_refs) for r in _as_list(item.get("refs")) if isinstance(r, dict)],
+                    "refs": [report.refs.status(root, r, check_refs) for r in _as_list(item.get("refs")) if isinstance(r, dict)],
                 }
             )
     context = []
@@ -1017,7 +1063,7 @@ def build_payload(
                 {
                     "id": str(item["id"]),
                     "note": item.get("note") or "",
-                    "refs": [_ref_status(root, r, check_refs) for r in _as_list(item.get("refs")) if isinstance(r, dict)],
+                    "refs": [report.refs.status(root, r, check_refs) for r in _as_list(item.get("refs")) if isinstance(r, dict)],
                 }
             )
 
@@ -1204,7 +1250,7 @@ def _validate_refactor(data: dict, root: Path | None, report: Report, check_refs
                 report.add_error(f"{sid} has a malformed touches entry (expected a mapping with path)", where)
                 continue
             if check_refs and root is not None:
-                exists, why = _ref_exists(root, touch)
+                exists, why = report.refs.check(root, touch)
                 if not exists:
                     report.add_error(f"{sid}: {why}", where)
 
@@ -1248,7 +1294,7 @@ def _validate_refactor(data: dict, root: Path | None, report: Report, check_refs
             report.add_error(f"{iid} rule must contain SHALL", where)
         for ref in _as_list(inv.get("refs")):
             if check_refs and root is not None and isinstance(ref, dict):
-                exists, why = _ref_exists(root, ref)
+                exists, why = report.refs.check(root, ref)
                 if not exists:
                     report.add_error(f"{iid}: {why}", where)
 
@@ -1299,7 +1345,7 @@ def _payload_refactor(spec: Spec, report: Report, results: dict | None, diff: di
                 "check": cid,
                 "checkResult": check_results.get(cid) if cid else None,
                 "touches": [
-                    _ref_status(root, t, check_refs)
+                    report.refs.status(root, t, check_refs)
                     for t in _as_list(step.get("touches"))
                     if isinstance(t, dict)
                 ],
@@ -1315,7 +1361,7 @@ def _payload_refactor(spec: Spec, report: Report, results: dict | None, diff: di
             {
                 "id": str(inv["id"]),
                 "rule": inv.get("rule") or "",
-                "refs": [_ref_status(root, r, check_refs) for r in _as_list(inv.get("refs")) if isinstance(r, dict)],
+                "refs": [report.refs.status(root, r, check_refs) for r in _as_list(inv.get("refs")) if isinstance(r, dict)],
                 "tests": [str(t) for t in _as_list(inv.get("tests"))],
             }
         )

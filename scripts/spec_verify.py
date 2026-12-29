@@ -46,7 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from spec_lifecycle import artifact, behaviour_key, read_results  # noqa: E402
-from spec_model import SpecError, _as_list, load_spec, run_command, validate  # noqa: E402
+from spec_model import SpecError, SpecSession, _as_list, run_command  # noqa: E402
 
 BEH_IN_NAME = re.compile(r"BEH[-_]?(\d{3})(?!\d)")
 
@@ -147,21 +147,23 @@ def main() -> int:
     if previous.get("generated") and "behaviours" in previous:
         marker = {"stale": True, "spec": previous.get("spec"), "run_id": uuid4().hex}
         out.write_text(json.dumps(marker), encoding="utf-8")
-    code = verify(args, out)
+    session = SpecSession() if args.no_run and args.render else None
+    code = verify(args, out, session)
     if args.render and (code != 2 or previous.get("generated")):
         from spec_render import main as render_main
 
         sys.argv = ["spec_render.py", args.spec, "--results", str(out), "--quiet"]
         if args.repo:
             sys.argv.extend(["--repo", args.repo])
-        if render_main() == 0 and not args.json:
+        if render_main(session=session) == 0 and not args.json:
             print(f"  graph   → {artifact(Path(args.spec).resolve(), 'graph.html')}")
     return code
 
 
-def verify(args, out: Path) -> int:
+def verify(args, out: Path, session: SpecSession | None = None) -> int:
+    session = session or SpecSession()
     try:
-        spec = load_spec(args.spec, args.repo)
+        spec = session.load(args.spec, args.repo)
     except SpecError as exc:
         print(f"✗ {exc}", file=sys.stderr)
         return 2
@@ -170,7 +172,7 @@ def verify(args, out: Path) -> int:
         print("✗ this is a refactor plan; run spec_checks.py, not spec_verify.py", file=sys.stderr)
         return 2
 
-    report = validate(spec.data, spec.root)
+    report = session.validate()
     if report.errors:
         print(f"✗ {len(report.errors)} lint error(s) in the spec; run specg lint", file=sys.stderr)
         return 2

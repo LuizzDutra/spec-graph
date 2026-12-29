@@ -81,12 +81,12 @@ def take_spec(rest: list[str]) -> tuple[Path, list[str]]:
     return discover(), rest
 
 
-def call(name: str, argv: list[str]) -> int:
+def call(name: str, argv: list[str], **kwargs) -> int:
     module = import_module(name)
     previous = sys.argv
     sys.argv = [str(SCRIPTS / (module.__name__ + ".py"))] + argv
     try:
-        return int(module.main() or 0)
+        return int(module.main(**kwargs) or 0)
     finally:
         sys.argv = previous
 
@@ -280,8 +280,12 @@ def main() -> int:
             latest = snapshots[-1][0] / 'spec.yaml' if snapshots else None
             return spec_review.review(spec_path, rest, latest)
         if args.command == "render" and '--json' not in rest:
-            lint_rc = call('spec_lint', [str(spec_path)] + [f for f in rest if f == "--no-refs"])
-            rc = call('spec_render', [str(spec_path)] + rest)
+            from spec_model import SpecSession
+
+            session = SpecSession()
+            lint_args = [str(spec_path)] + [f for f in rest if f == '--no-refs']
+            lint_rc = call('spec_lint', lint_args, session=session)
+            rc = call('spec_render', [str(spec_path)] + rest, session=session)
             if lint_rc:
                 print("! lint is red: the graph was written with the banner and is not evidence", file=sys.stderr)
             return rc or lint_rc
