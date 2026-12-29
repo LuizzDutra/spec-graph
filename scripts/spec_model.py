@@ -1370,29 +1370,47 @@ def git_state(path: Path, root: Path) -> dict:
     .gitignore / .git/info/exclude line that matched, when ignored.
     """
 
-    def run(*args: str):
+    return git_states([path], root)[path]
+
+
+def git_states(paths: list[Path], root: Path) -> dict[Path, dict]:
+    def run(*args, stdin=None):
         try:
-            return subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True, timeout=20)
-        except Exception:
-            return None
+            result = subprocess.run(['git', *args], cwd=root, input=stdin, capture_output=True, timeout=20)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return b''
+        return result.stdout if result.returncode == 0 else b''
 
-    probe = run("rev-parse", "--is-inside-work-tree")
-    if probe is None or probe.returncode != 0 or probe.stdout.strip() != "true":
-        return {"repo": False, "tracked": False, "ignored": False, "reason": ""}
+    repo = run('rev-parse', '--is-inside-work-tree').strip() == b'true'
+    states = {p: dict(repo=repo, tracked=False, ignored=False, reason='') for p in paths}
+    if not repo:
+        return states
 
-    try:
-        rel = str(Path(path).resolve().relative_to(Path(root).resolve())).replace("\\", "/")
-    except ValueError:
-        rel = str(path)
+    root = root.resolve()
+    names = {}
+    for path in states:
+        try:
+            names[path] = path.resolve().relative_to(root).as_posix()
+        except ValueError:
+            continue
 
-    tracked = run("ls-files", "--error-unmatch", "--", rel)
-    ignored = run("check-ignore", "--no-index", "-v", "--", rel)
-    reason = ""
-    if ignored is not None and ignored.returncode == 0 and ignored.stdout.strip():
-        reason = ignored.stdout.strip().splitlines()[0].split("\t")[0]
-    return {
-        "repo": True,
-        "tracked": tracked is not None and tracked.returncode == 0,
-        "ignored": ignored is not None and ignored.returncode == 0,
-        "reason": reason,
-    }
+    tracked = set()
+    batch, size = [], 0
+    for name in names.values():
+        cost = len(os.fsencode(name)) + 3
+        if batch and size + cost > 24000:
+            tracked.update(run('--literal-pathspecs', 'ls-files', '-z', '--', *batch).split(b'\0'))
+            batch, size = [], 0
+        batch.append(name)
+        size += cost
+    if batch:
+        tracked.update(run('--literal-pathspecs', 'ls-files', '-z', '--', *batch).split(b'\0'))
+
+    stdin = b''.join(os.fsencode(name) + b'\0' for name in names.values())
+    fields = iter(run('check-ignore', '--no-index', '-v', '-z', '--stdin', stdin=stdin).split(b'\0'))
+    reasons = {name: os.fsdecode(b':'.join((source, line, pattern)))
+               for source, line, pattern, name in zip(fields, fields, fields, fields)}
+    for path, name in names.items():
+        key = os.fsencode(name)
+        states[path].update(tracked=key in tracked, ignored=key in reasons, reason=reasons.get(key, ''))
+    return states

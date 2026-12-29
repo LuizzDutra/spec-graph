@@ -34,25 +34,11 @@ import argparse
 import json
 import os
 import re
-import shutil
 import sys
+from importlib import import_module
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import spec_archive  # noqa: E402
-import spec_checks  # noqa: E402
-import spec_link  # noqa: E402
-import spec_lint  # noqa: E402
-import spec_model  # noqa: E402
-import spec_plan  # noqa: E402
-import spec_render  # noqa: E402
-import spec_review  # noqa: E402
-import spec_tests  # noqa: E402
-import spec_text  # noqa: E402
-import spec_verify  # noqa: E402
-from spec_lifecycle import artifact, current_results, evidence_summary, read_results, reconcile, stale_plan  # noqa: E402
-from spec_model import SpecError, _as_list, git_state, load_spec, validate  # noqa: E402
 
 SCRIPTS = Path(__file__).resolve().parent
 TEMPLATE = SCRIPTS.parent / "templates" / "spec.spec.yaml"
@@ -65,20 +51,21 @@ SPEC_SUFFIXES = (".yaml", ".yml")
 
 
 def spec_paths() -> list[Path]:
-    root = Path.cwd()
     found: list[Path] = []
-    for base in (root / ".specs",):
-        if not base.is_dir():
-            continue
-        for pattern in ("**/spec.yaml", "**/delta-*.yaml"):
-            for path in sorted(base.glob(pattern)):
-                if "history" not in path.parts:
-                    found.append(path)
+    for directory, dirs, files in os.walk(Path.cwd() / '.specs'):
+        if 'history' in dirs:
+            dirs.remove('history')
+        for name in files:
+            normalized = os.path.normcase(name)
+            if normalized == 'spec.yaml' or (normalized.startswith('delta-') and normalized.endswith('.yaml')):
+                found.append(Path(directory) / name)
     return sorted(found)
 
 
 def discover() -> Path:
     root = Path.cwd()
+    from spec_model import SpecError
+
     found = spec_paths()
     if len(found) == 1:
         return found[0]
@@ -94,7 +81,8 @@ def take_spec(rest: list[str]) -> tuple[Path, list[str]]:
     return discover(), rest
 
 
-def call(module, argv: list[str]) -> int:
+def call(name: str, argv: list[str]) -> int:
+    module = import_module(name)
     previous = sys.argv
     sys.argv = [str(SCRIPTS / (module.__name__ + ".py"))] + argv
     try:
@@ -137,6 +125,8 @@ def scaffold(rest: list[str]) -> int:
 
 
 def status(rest: list[str]) -> int:
+    from spec_model import SpecError, git_states, load_spec
+
     parser = argparse.ArgumentParser(prog='specg status')
     parser.add_argument('spec', nargs='?', type=Path)
     parser.add_argument('--all', action='store_true')
@@ -146,15 +136,22 @@ def status(rest: list[str]) -> int:
         parser.error('choose one spec or --all')
     paths = spec_paths() if args.all else [args.spec or discover()]
     records, code = [], 0
+    by_root = {}
     for path in paths:
         try:
-            record = status_record(path)
+            spec = load_spec(path)
+            record = status_record(spec)
+            by_root.setdefault(spec.root, []).append((spec.path, record))
             if not record['lint']['ok']:
                 code = max(code, 1)
         except (SpecError, OSError, ValueError) as exc:
             record = {'path': str(path), 'error': str(exc)}
             code = 2
         records.append(record)
+    for root, group in by_root.items():
+        states = git_states([path for path, _ in group], root)
+        for path, record in group:
+            record['git'] = states[path]
     if args.json:
         print(json.dumps(records if args.all else records[0], ensure_ascii=False, indent=2))
     else:
@@ -165,10 +162,14 @@ def status(rest: list[str]) -> int:
     return code
 
 
-def status_record(spec_path: Path) -> dict:
-    spec = load_spec(spec_path)
+def status_record(spec) -> dict:
+    import spec_archive
+    import spec_plan
+    import spec_review
+    from spec_lifecycle import artifact, current_results, evidence_summary, read_results, reconcile, stale_plan
+    from spec_model import _as_list, validate
+
     report = validate(spec.data, spec.root)
-    git = git_state(spec.path, spec.root)
     data = spec.data
     behaviours = [b for b in _as_list(data.get("behaviours")) if isinstance(b, dict) and b.get("id")]
     buckets = {}
@@ -177,7 +178,7 @@ def status_record(spec_path: Path) -> dict:
 
     rows = spec_archive.snapshots(spec.path)
     record = {key: data.get(key) for key in ('spec', 'title', 'status', 'version')}
-    record.update(path=str(spec.path), git=git, lint=report.as_dict(), behaviours=buckets,
+    record.update(path=str(spec.path), git=None, lint=report.as_dict(), behaviours=buckets,
                   history={'count': len(rows), 'last': rows[-1][1] if rows else None})
     if data.get('kind') == 'refactor':
         record['checks'] = read_results(spec.path.parent / 'checks.json').get('totals')
@@ -256,51 +257,41 @@ def main() -> int:
     args = parser.parse_args()
     rest = list(args.rest)
 
+    if args.command == "new":
+        return scaffold(rest)
+    from spec_model import SpecError
+
     try:
-        if args.command == "new":
-            return scaffold(rest)
         if args.command == "status":
             return status(rest)
         if args.command in ("archive", "list", "history", "show", "restore", "diff"):
             spec_path, rest = take_spec(rest)
-            return call(spec_archive, [(args.command if args.command != "history" else "list"), str(spec_path)] + rest)
+            return call('spec_archive', [(args.command if args.command != "history" else "list"), str(spec_path)] + rest)
         if args.command in ("plan", "next", "brief", "start", "done", "block"):
             spec_path, rest = take_spec(rest)
-            return call(spec_plan, [args.command, str(spec_path)] + rest)
+            return call('spec_plan', [args.command, str(spec_path)] + rest)
 
         spec_path, rest = take_spec(rest)
         if args.command == 'review':
+            import spec_archive
+            import spec_review
+
             snapshots = spec_archive.snapshots(spec_path)
             latest = snapshots[-1][0] / 'spec.yaml' if snapshots else None
             return spec_review.review(spec_path, rest, latest)
-        if args.command == "lint":
-            return call(spec_lint, [str(spec_path)] + rest)
-        if args.command == "render":
-            if '--json' in rest:
-                return call(spec_render, [str(spec_path)] + rest)
-            lint_rc = call(spec_lint, [str(spec_path)] + [f for f in rest if f == "--no-refs"])
-            rc = call(spec_render, [str(spec_path)] + rest)
+        if args.command == "render" and '--json' not in rest:
+            lint_rc = call('spec_lint', [str(spec_path)] + [f for f in rest if f == "--no-refs"])
+            rc = call('spec_render', [str(spec_path)] + rest)
             if lint_rc:
                 print("! lint is red: the graph was written with the banner and is not evidence", file=sys.stderr)
             return rc or lint_rc
-        if args.command == "view":
-            return call(spec_text, [str(spec_path)] + rest)
-        if args.command == "verify":
-            argv = [str(spec_path)] + rest
-            if "--render" not in rest and "--no-render" not in rest:
-                argv.append("--render")
-            return call(spec_verify, argv)
-        if args.command == "link":
-            return call(spec_link, [str(spec_path)] + rest)
-        if args.command == "checks":
-            return call(spec_checks, [str(spec_path)] + rest)
-        if args.command == "test":
-            return call(spec_tests, [str(spec_path)] + rest)
+        if args.command == 'verify' and '--render' not in rest and '--no-render' not in rest:
+            rest.append('--render')
+        module = {'view': 'spec_text', 'test': 'spec_tests'}.get(args.command, 'spec_' + args.command)
+        return call(module, [str(spec_path)] + rest)
     except SpecError as exc:
         print(f"✗ {exc}", file=sys.stderr)
         return 2
-
-    return 2
 
 
 if __name__ == "__main__":

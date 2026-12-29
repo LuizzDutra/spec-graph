@@ -62,7 +62,7 @@ class UsabilityTests(unittest.TestCase):
         def run(*args, **kwargs):
             self.junit.write_text('<testsuite><testcase name="test_add"/></testsuite>')
             return 0, 'test output'
-        with patch.object(specg.spec_verify, 'run_command', side_effect=run):
+        with patch('spec_verify.run_command', side_effect=run):
             data = self.cli('verify', '--json', '--junit', str(self.junit), code=1)
         self.assertEqual(data['behaviours']['BEH-001']['missing'], ['test_total'])
         self.assertTrue(self.path.with_name('graph.html').exists())
@@ -143,6 +143,6 @@ steps:
     title: Extract
     check: CHK-1
 ''', encoding='utf-8')
-        with patch.object(specg.spec_checks, 'run_command', return_value=(0, 'ok')):
+        with patch('spec_checks.run_command', return_value=(0, 'ok')):
             result = self.cli('checks', '--json')
         self.assertEqual(result['totals']['passed'], 1)
